@@ -703,3 +703,4 @@ int nvn_vk_hdr_on(void) { return V.hdr != 0; }             /* [storybook] pcmenu
 #include "nvn_vk_dlss.c"                                   /* [storybook] Witch-Time issue 190: DLSS / DLAA with the player's DLSS file */
 #include "nvn_vk_fsr4.c"                                   /* [storybook] FSR 4 with the player's amd_fidelityfx_*_vk.dll */
 #include "nvn_vk_xess.c"                                   /* [storybook] Intel XeSS Super Resolution with the player's libxess.dll */
+#include "nvn_vk_hudup.c"                                  /* [storybook] GPU neural/EASU HUD texture upscaler (from Moon River #107) */
