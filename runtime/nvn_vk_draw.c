@@ -1297,6 +1297,9 @@ struct VTex {
     uint32_t touch_gen, attach_gen;                /* bumped on layout change / upload / write; matches g_attach_gen while bound as target */
     int rs; float sx, sy;                          /* track O: rs = 1 when the image is scaled from the game's texture, smaller or larger (w, h are the image's; sx, sy = image / game; PR #8) */
     int post;                                      /* [storybook] issue 118: of the picture's scale (after FSR), not the scene's (rs_size) */
+    uint32_t put_gen;                              /* [storybook] bumped on CPU upload (vt_put / write_region) */
+    struct VTex *hud_up;                           /* [storybook] GPU-upscaled twin image for HUD/UI draws */
+    uint32_t hud_up_gen;                           /* put_gen the hud_up twin was built from */
     VView *views; VTex *next, *prev;
 };
 /* ---- Track O: internal resolution scale (graphics.ini resolution_scale; SB_VK_SCALE wins; plan\phases\O1_options.md, session 7).
@@ -1687,6 +1690,7 @@ static void vk_drop(int kind, void *host) {
     t->vk = NULL;
     for (int i = 0; i < 8; i++) if (R.col[i].tex == t) { pass_end(); R.col[i].tex = NULL; }
     if (R.depth.tex == t) { pass_end(); R.depth.tex = NULL; }
+    if (vt->hud_up) { vt_garbage(vt->hud_up); vt->hud_up = NULL; }
     vt_garbage(vt);
 }
 static void rs_demote(Tex *t) {                     /* [storybook] made again at the game's size at its next use (g_rs_keep) */
@@ -1825,6 +1829,7 @@ static void vt_put(Tex *t, int level, int layer, int w, int h, int d, const void
     c.imageExtent.width = (uint32_t)w; c.imageExtent.height = (uint32_t)h; c.imageExtent.depth = (uint32_t)(vt->is3d ? d : 1);
     if (!vt->is3d && (uint32_t)layer >= (uint32_t)vt->layers) return;
     vkCmdCopyBufferToImage(R.cmd, R.ring, vt->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    vt->put_gen++;
     R.upload_bytes += (LONG64)size;
 }
 /* The image of a texture: made at first use, and holding what the guest memory holds (unless the GPU wrote it). */
@@ -2085,7 +2090,7 @@ static VkImageView vt_view(VTex *vt, const EView *e, int dim, int attach) {
     int ex, dec;
     n->e = *e; n->vtype = dim; n->attach = attach;
     ci.image = vt->img; ci.format = vt->fmt;
-    if (e->format != vt->t->b.format && vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !vt->decode && !vt->expand) { VkFormat f = tex_vkfmt(e->format, &ex, &dec); if (f && !ex && !dec && fmt_aspect(f) == VK_IMAGE_ASPECT_COLOR_BIT) ci.format = f; }
+    if (vt->t && e->format != vt->t->b.format && vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !vt->decode && !vt->expand) { VkFormat f = tex_vkfmt(e->format, &ex, &dec); if (f && !ex && !dec && fmt_aspect(f) == VK_IMAGE_ASPECT_COLOR_BIT) ci.format = f; }
     if (attach >= 2) ci.format = (VkFormat)(attach - 2);      /* [storybook] a storage view in the shader's typed format (resolve_image) */
     if (attach == 1) {
         ci.viewType = VK_IMAGE_VIEW_TYPE_2D; ci.subresourceRange.aspectMask = vt->aspect;
@@ -2584,6 +2589,7 @@ static VkImageView target_view(const TargetRef *r, VTex *vt) {
 }
 static void fl_pass(int w, int h, int fmt, int win, int ncol, int depth);      /* nvn_vk_flash.c (session 13) */
 static void fsr_draw(VStage *fs); static void fsr_mv_streams(int from_cb, VStage *vs); static void fsr_present(void); static void fsr_shutdown(void);      /* [storybook] nvn_vk_fsr.c (issue 118) */
+static int hud_up_active(void); static VkImageView hud_up_view(int s, Tex *t, VTex *vt, const View *view, int dim, int is_movie); static void hud_up_shutdown(void);      /* [storybook] nvn_vk_hudup.c */
 static VkImageView fsr_dither_view(int s, unsigned u, Tex *t, VTex *vt, const View *view); static VkImageView fsr_up_view(int s, Tex *t, VTex *vt, const View *view);
 static int g_vk_test;                              /* session 13, TEST ONLY: SB_VK_TEST (see the dynamic state) */
 static int g_dp_potential;                         /* [storybook] issues 132, 133: draw_prepare for an indirect draw whose count or records the GPU decides */
@@ -2959,6 +2965,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
         m->res_vt->attach_gen != g_attach_gen &&
         m->res_vt->touch_gen == m->res_vt_touch && m->res_vt->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
         !(s == 5 && m->res_vt->rs) &&
+        !(s == 1 && hud_up_active() && R.ncol == 1 && R.col[0].tex && wintex_is(R.col[0].tex)) &&
         !drawlog_on() && !shlog_on()) {
         g_dtex[g_ndtex].view = m->res_view; g_dtex[g_ndtex].smp = m->vk_smp; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         g_ndtex++; g_ptr_n++;
@@ -2988,6 +2995,8 @@ static void resolve_sampler(int s, VStage *v, int i) {
         }
         VkImageView dither = fsr_dither_view(s, u, t, vt, &view);      /* [storybook] issue 118: this frame's phase of the dither while FSR runs (may end the pass) */
         if (!dither) dither = fsr_up_view(s, t, vt, &view);           /* [storybook] issue 118: FSR's output for a tonemap at the picture's scale (may end the pass) */
+        VkImageView hudup = dither ? NULL : hud_up_view(s, t, vt, &view, dim, is_movie);      /* [storybook] GPU-upscaled HUD/UI texture (may end the pass) */
+        if (hudup) rs_special = 1;
         if (g_ptm_on > 0) { LONG64 x = tk(); g_ptr[1] += x - rt0; rt0 = x; }
         EView e;
         int attached = R.depth.tex == t;
@@ -3002,6 +3011,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
             else vt_layout(vt, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             g_dtex[g_ndtex].view = vt_view(vt, &e, dim, 0); g_dtex[g_ndtex].layout = vt->layout;
             if (dither && dim == DIM_2D) { g_dtex[g_ndtex].view = dither; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_GENERAL; }
+            if (hudup) { g_dtex[g_ndtex].view = hudup; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
         } else { static int n; R.dummy_kind++;
             if (n < 3) printf("nvn_vk: (detail of the next line) frame %lld, program #%d, texture format 0x%x, %d x %d x %d, %d levels, draws so far with a dummy for a view-kind mismatch: %lld\n", (long long)nvn_front_frame_next(), R.prog[s] ? R.prog[s]->serial : -1, t->b.format, t->b.width, t->b.height, t->b.depth, nvn_front_tex_levels(t), (long long)R.dummy_kind);
             if (n++ < 20) printf("nvn_vk: texture unit %u of the %s stage: the shader declares view kind %d, the texture is kind %d (target %d, %d samples): a dummy is bound\n", u, s ? "fragment" : "vertex", dim, have, e.target, vt->samples); }
@@ -5619,6 +5629,7 @@ static void write_region(Tex *t, const View *vp, const int *r, const void *data,
     c.imageOffset.x = r[0]; c.imageOffset.y = r[1]; c.imageOffset.z = vt->is3d ? r[2] : 0;
     c.imageExtent.width = (uint32_t)r[3]; c.imageExtent.height = (uint32_t)r[4]; c.imageExtent.depth = (uint32_t)(vt->is3d ? depth : 1);
     vkCmdCopyBufferToImage(R.cmd, R.ring, vt->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    vt->put_gen++;
     t->gpu_written = 1; t->uploaded = 1;
 }
 static void copy_buf_tex(const Cmd *m) {
@@ -8205,6 +8216,7 @@ static void vkd_shutdown(void) {
     for (int i = 0; i < 16; i++) if (g_sem_img[i]) { vkDestroySemaphore(V.device, g_sem_img[i], NULL); g_sem_img[i] = NULL; }
     fl_shutdown();
     fsr_shutdown();                                /* [storybook] issue 118 (its images went with g_vtex_all) */
+    hud_up_shutdown();                             /* [storybook] HUD upscaler (its images went with g_vtex_all) */
     hdr_views(0);                                  /* [Recomps#1] finding 147: the HDR pass */
     if (g_hdr.pipe) vkDestroyPipeline(V.device, g_hdr.pipe, NULL);
     if (g_hdr.pl) { vkDestroyPipelineLayout(V.device, g_hdr.pl, NULL); vkDestroyDescriptorSetLayout(V.device, g_hdr.dl, NULL); vkDestroyDescriptorPool(V.device, g_hdr.dp, NULL); vkDestroySampler(V.device, g_hdr.smp, NULL); }

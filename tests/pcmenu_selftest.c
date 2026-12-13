@@ -122,7 +122,7 @@ int nnpad_pad_bind(int b, int phys, int swap) {
 }
 int nnpad_pad_reset(void) { for (int i = 0; i < 16; i++) g_pad_stub[i] = (uint16_t)(1u << i); return 1; }
 
-static char *slurp(const char *path) { FILE *f = fopen(path, "rb"); static char b[16384]; size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; return strdup(b); }
+static char *slurp(const char *path) { FILE *f = fopen(path, "rb"); static char b[65536]; size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; return strdup(b); }
 static void spit(const char *path, const char *s) { FILE *f = fopen(path, "wb"); fputs(s, f); fclose(f); }
 static void save_bmp(const char *path, const uint8_t *px, int w, int h) {
     FILE *f = fopen(path, "wb");
@@ -236,6 +236,19 @@ int main(int argc, char **argv) {
     assert(gfx_ini_get("upscaler", buf, sizeof buf) && !strcmp(buf, "xess_ultra_performance"));
     change(up, 1, 0); assert(g_cur[up] == 20);             /* the last: right stops there */
     change(up, 1, 1); assert(!gfx_options()->upscaler);    /* A goes round to off */
+    {   /* hud_upscale (from Moon River #107): off / 2x / 4x, applies live, in Graphics */
+        int hur = row_of("hud_upscale");
+        assert(hur >= 0 && row_sec(hur) == 1 && row_count(hur) == 3 && k_rows[hur].apply == A_LIVE);
+        for (const char *c = k_rows[hur].label; *c; ) { int cp = utf8(&c); assert(cp == ' ' || stbtt_FindGlyphIndex(&g_f_head, cp)); }
+        for (int k = 0; k < row_count(hur); k++)
+            for (const char *c = k_rows[hur].name[k]; *c; ) { int cp = utf8(&c); assert(cp == ' ' || stbtt_FindGlyphIndex(&g_f_uib, cp)); }
+        for (const char *c = k_rows[hur].help; *c; ) { int cp = utf8(&c); assert(cp == ' ' || stbtt_FindGlyphIndex(&g_f_ui, cp)); }
+        assert(gfx_options()->hud_upscale == 0 && !strcmp(k_rows[hur].val[g_cur[hur]], "off") && !row_restart(hur));
+        change(hur, 1, 0); assert(gfx_options()->hud_upscale == 2 && !row_restart(hur) && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "2x"));
+        change(hur, 1, 0); assert(gfx_options()->hud_upscale == 4 && !row_restart(hur) && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "4x"));
+        assert(gfx_option_set("hud_upscale", "bogus") && gfx_options()->hud_upscale == 0);
+        set_value(hur, 0); assert(gfx_options()->hud_upscale == 0 && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "off"));
+    }
     g_sel = rs; g_ver++;
     panel(dir, "pcmenu_1280x720", 1280, 720);
     panel(dir, "pcmenu_3840x2160", 3840, 2160);
