@@ -1346,7 +1346,7 @@ static float rs_render_scale(void) { rs_scale(); return g_rs_r; }
  * the 16:9 class, not of the window's) is made this much wider again, so the scene has the window's pixels across */
 static float rs_xstretch(void) {
     static float v = -1;
-    if (v < 0) { const char *e = getenv("RECOMPS_ASPECT"); float a = e ? (float)atof(e) : 0.0f; v = a > 16.0f / 9.0f && a <= 8.0f ? a * 9.0f / 16.0f : 1.0f; }
+    if (v < 0) { const char *e = getenv("RECOMPS_ASPECT"); float a = e ? (float)atof(e) : 0.0f; v = a > 16.0f / 9.0f + 0.005f && a <= 8.0f ? a * 9.0f / 16.0f : 1.0f; }
     return v;
 }
 /* [storybook] aspect ratios narrower than 16:9 (e.g. 16:10): the window keeps base width and expands height,
@@ -2883,6 +2883,9 @@ static void rs_keep_level(Tex *c) {
  * projection (game_shim_eh.c h_ui_ortho) puts it in a centred 16:9 box (pillar- or letterboxed); the rest of the window texture
  * is cleared to black, as on a TV. The game's subtitles are drawn after it by the interface (its 16:9 area). */
 static int g_movie_y, g_movie_draw, g_movie_box[4];      /* box: x, y, w, h in the pass's pixels */
+static int is_movie_y(const Tex *t) {
+    return t && t->b.format == 0x1 && t->b.target == 1 && !t->b.packaged && t->b.width >= 640 && t->b.width * 9 == t->b.height * 16;
+}
 /* [storybook] aspect ratios: the game's screen filters (the Clouds of Erasure's tint, a fight's opening) are effect quads in front
  * of the camera, sized for a 16:9 view, drawn into the half-size target bloom reads: under the wider camera they stopped at the
  * middle 16:9 with a hard edge. Their fragment stages read the screen by gl_FragCoord, so the draw's viewport is simply as
@@ -2977,7 +2980,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
     LONG64 rt0 = g_ptm_on > 0 ? tk() : 0;
     int r = u < 32 ? tex_lookup_h(nh, &t, &view, &sp, &m) : 0;
     if (g_ptm_on > 0) { LONG64 x = tk(); g_ptr[0] += x - rt0; rt0 = x; }
-    int is_movie = (r & 1) && t->b.format == 0x1 && t->b.target == 1 && (t->b.height == g_rs_bh || t->b.width == g_rs_bw) && t->b.width * 9 == t->b.height * 16;
+    int is_movie = (r & 1) && is_movie_y(t);
     if (is_movie && s == 1) g_movie_y = 1;      /* [storybook] a movie's Y plane */
     g_dtex[g_ndtex].view = g_dummy.v[dim]; g_dtex[g_ndtex].smp = g_smp_default; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     if (r & 1) {
@@ -3098,8 +3101,11 @@ static void set_dynamic_state(void) {
     memset(&n, 0, sizeof n);
     float x = R.have_viewport ? R.viewport[0] : 0, y = R.have_viewport ? R.viewport[1] : 0, w = R.have_viewport ? R.viewport[2] : (float)R.pass_w, h = R.have_viewport ? R.viewport[3] : (float)R.pass_h;
     if (R.pass_rs && R.have_viewport) { x *= R.pass_sx; w *= R.pass_sx; y *= R.pass_sy; h *= R.pass_sy; }      /* track O: the game's rectangle on the scaled image */
-    /* [storybook] the window's viewport on a 16:9 target of another shape (uw_snapshot: 2152x900 on 1600x900) is the whole target */
-    if (R.pass_rs && R.have_viewport && R.pass_sx != R.pass_sy && R.viewport[0] == 0 && R.viewport[1] == 0 && (int)R.viewport[2] == g_rs_bw && (int)R.viewport[3] == g_rs_bh) { x = y = 0; w = (float)R.pass_w; h = (float)R.pass_h; }
+    /* [storybook] the window's viewport on a 16:9 target of another shape (uw_snapshot: 2152x900 on 1600x900, or handheld 1720x720 on 1280x720) is the whole target */
+    if (R.pass_rs && R.have_viewport && R.pass_sx != R.pass_sy && R.viewport[0] == 0 && R.viewport[1] == 0 && R.ncol == 1 && R.col[0].tex &&
+        R.viewport[2] >= (float)R.col[0].tex->b.width - 1.0f && R.viewport[3] >= (float)R.col[0].tex->b.height - 1.0f &&
+        rs_window_class((int)(R.viewport[2] + 0.5f), (int)(R.viewport[3] + 0.5f))) { x = y = 0; w = (float)R.pass_w; h = (float)R.pass_h; }
+    if (g_filter_draw) { float k = rs_xstretch(); x -= w * (k - 1.0f) * 0.5f; w *= k; }      /* [storybook] the screen filter (stage_fnv) */
     if (!isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) || w < 0.0f || h < 0.0f) { x = 0.0f; y = 0.0f; w = (float)R.pass_w; h = (float)R.pass_h; }
     {   float mw = (float)V.props.limits.maxViewportDimensions[0], mh = (float)V.props.limits.maxViewportDimensions[1];
         float blo = V.props.limits.viewportBoundsRange[0], bhi = V.props.limits.viewportBoundsRange[1];
@@ -3120,11 +3126,15 @@ static void set_dynamic_state(void) {
     if (sw > R.pass_w - sx) sw = R.pass_w - sx; if (sh > R.pass_h - sy) sh = R.pass_h - sy;
     n.sc.offset.x = sx; n.sc.offset.y = sy; n.sc.extent.width = (uint32_t)(sw > 0 ? sw : 0); n.sc.extent.height = (uint32_t)(sh > 0 ? sh : 0);
     if (g_fsr_jit_draw) { n.vp.x += g_fsr_jit[0]; n.vp.y += g_fsr_jit[1]; }      /* the same as a jittered projection, with no hook in the game (Moon River issue 42) */
-    if (g_filter_draw) { float k = rs_xstretch(); n.vp.x -= n.vp.width * (k - 1.0f) * 0.5f; n.vp.width *= k; }      /* [storybook] the screen filter (stage_fnv) */
     if (g_movie_draw && R.pass_w > 0 && R.pass_h > 0) {      /* [storybook] the movie in a centred 16:9 box (resolve_sampler) */
-        int bw = R.pass_w, bh = R.pass_h;
-        if ((double)R.pass_w * 9 > (double)R.pass_h * 16) bw = (int)((double)R.pass_h * 16 / 9 + 0.5); else bh = (int)((double)R.pass_w * 9 / 16 + 0.5);
-        g_movie_box[0] = (R.pass_w - bw) / 2; g_movie_box[1] = (R.pass_h - bh) / 2; g_movie_box[2] = bw; g_movie_box[3] = bh;
+        int vw = R.pass_w, vh = R.pass_h;
+        if (R.have_viewport && R.viewport[0] == 0 && R.viewport[1] == 0 && w > 0.0f && h > 0.0f) {
+            int pw = (int)(w + 0.5f), ph = (int)(h + 0.5f);
+            if (pw > 0 && pw <= R.pass_w && ph > 0 && ph <= R.pass_h) { vw = pw; vh = ph; }
+        }
+        int bw = vw, bh = vh;
+        if ((double)vw * 9 > (double)vh * 16) bw = (int)((double)vh * 16 / 9 + 0.5); else bh = (int)((double)vw * 9 / 16 + 0.5);
+        g_movie_box[0] = (vw - bw) / 2; g_movie_box[1] = (vh - bh) / 2; g_movie_box[2] = bw; g_movie_box[3] = bh;
         n.sc.offset.x = g_movie_box[0]; n.sc.offset.y = g_movie_box[1]; n.sc.extent.width = (uint32_t)bw; n.sc.extent.height = (uint32_t)bh;
     }
     if (R.pass_rs && D.f2.features.wideLines) { float lw = R.line_width * R.pass_sx; n.lw = lw < V.props.limits.lineWidthRange[0] ? V.props.limits.lineWidthRange[0] : lw; }
@@ -6121,12 +6131,21 @@ static int uw_vrange(const Cmd *m, int indexed, uint64_t *lo, uint64_t *hi) {
  * window is than the target (2.69 = 2 * 2152 / 1600) under the window's viewport, so the old page was the window's left
  * part, enlarged, for the whole turn. That target holds the whole picture here (rs_xstretch): the whole quad, and the
  * whole target for its viewport (set_dynamic_state). The copies after it take the same part back and are left alone. */
+static void uw_active_dims(int *w, int *h) {
+    if (R.have_viewport && R.viewport[0] == 0.0f && R.viewport[1] == 0.0f && R.viewport[2] >= 640.0f && R.viewport[3] >= 360.0f) {
+        int vw = (int)(R.viewport[2] + 0.5f), vh = (int)(R.viewport[3] + 0.5f);
+        if (rs_window_class(vw, vh)) { *w = vw; *h = vh; return; }
+    }
+    *w = g_rs_bw; *h = g_rs_bh;
+}
 static void uw_snapshot(void) {
     const Tex *ct = R.col[0].tex;
     const Range *u = &R.ubo[0][1];
     if (!rs_169_class(ct->b.width, ct->b.height) || !u->addr || u->size < 32 || u->size > 256) return;
     const float *q = (const float *)P(u->addr);
-    float kx = (float)g_rs_bw / (float)ct->b.width, ky = (float)g_rs_bh / (float)ct->b.height;
+    int vpw, vph;
+    uw_active_dims(&vpw, &vph);
+    float kx = (float)vpw / (float)ct->b.width, ky = (float)vph / (float)ct->b.height;
     if (q[0] != -1.0f || q[1] != 1.0f || fabsf(q[2] - 2.0f * kx) > 1e-3f || fabsf(q[3] + 2.0f * ky) > 1e-3f) return;
     Tex *t0 = NULL; View tv; SamplerParams sp;
     if (!(tex_lookup(1, 0, &t0, &tv, &sp) & 1) || !wintex_is(t0)) return;
@@ -6145,14 +6164,15 @@ static void uw2d_begin(const Cmd *m, int indexed) {
     if (!R.prog[0] || R.ncol != 1 || !R.col[0].tex || !wintex_is(R.col[0].tex)) return;
     Tex *t0 = NULL; View tv; SamplerParams sp;
     int has_t0 = (tex_lookup(1, 0, &t0, &tv, &sp) & 1) != 0;
-    if (has_t0 && t0->b.format == 0x1 && t0->b.target == 1 &&
-        (t0->b.height == g_rs_bh || t0->b.width == g_rs_bw) && t0->b.width * 9 == t0->b.height * 16) return;
+    if (has_t0 && is_movie_y(t0)) return;
     const Range *u0 = &R.ubo[0][0], *u1 = &R.ubo[0][1];
     if (!u0->addr || u0->size < 0xc0 || u0->size > 256 || !u1->addr || u1->size < 0x78 || u1->size > 256) return;
     const float *c3 = (const float *)P(u0->addr), *c4 = (const float *)P(u1->addr);
     if (c3[44] != 0.0f || c3[45] != 0.0f || c3[46] != 0.0f || c3[47] != 1.0f) return;
     if (fabsf(c4[28] - 1280.0f) > 1.0f || fabsf(c4[29] - 720.0f) > 1.0f) return;
-    double ra = (double)g_rs_bw / (double)g_rs_bh;
+    int vpw, vph;
+    uw_active_dims(&vpw, &vph);
+    double ra = (double)vpw / (double)vph;
     float pad_x = 0.0f, pad_y = 0.0f;
     if (ra > 16.0 / 9.0) {
         double vw = 720.0 * ra;
@@ -6192,6 +6212,7 @@ static void uw2d_begin(const Cmd *m, int indexed) {
         R.ubo[0][0].addr = (uint64_t)(uintptr_t)dst;
         return;
     }
+    float dx = 0.0f, dy = 0.0f;
     /* Rule B: full-width top/bottom edge strip (e.g. menu paper border gradient) */
     if (x0 <= 8.0f && x1 >= 1272.0f && (y0 <= 8.0f || y1 >= 712.0f)) {
         g_uw_layer |= 2;
@@ -6204,11 +6225,14 @@ static void uw2d_begin(const Cmd *m, int indexed) {
             R.ubo[0][0].addr = (uint64_t)(uintptr_t)dst;
             return;
         }
+        if (pad_y > 0.0f) {
+            if (y0 <= 8.0f && y1 <= 180.0f) dy = -pad_y;
+            else if (y1 >= 712.0f && y0 >= 540.0f) dy = pad_y;
+        }
     }
 
-    float dx = 0.0f, dy = 0.0f;
     /* Rule C: top/bottom edge decorative trims on 16:10 menu pages */
-    if (pad_y > 0.0f && g_uw_menu_bg) {
+    if (dx == 0.0f && dy == 0.0f && pad_y > 0.0f && g_uw_menu_bg) {
         if (y0 <= 2.0f && y1 <= 180.0f) dy = -pad_y;
         else if (y1 >= 718.0f && y0 >= 540.0f) dy = pad_y;
     }
@@ -6239,10 +6263,10 @@ static void uw2d_begin(const Cmd *m, int indexed) {
     uw_write_cached(dst, tmp, (size_t)u1->size);
     g_uw_keep = *u1; g_uw_on = 2;
     R.ubo[0][1].addr = (uint64_t)(uintptr_t)dst;
-    if (R.have_scissor && (R.scissor[0] > 0 || R.scissor[1] > 0 || R.scissor[2] < g_rs_bw || R.scissor[3] < g_rs_bh)) {
+    if (R.have_scissor && (R.scissor[0] > 0 || R.scissor[1] > 0 || R.scissor[2] < vpw || R.scissor[3] < vph)) {
         memcpy(g_uw_sc_keep, R.scissor, sizeof g_uw_sc_keep);
         g_uw_sc_on = 1;
-        double px_per_v = pad_x > 0.0f ? (double)g_rs_bh / 720.0 : (double)g_rs_bw / 1280.0;
+        double px_per_v = pad_x > 0.0f ? (double)vph / 720.0 : (double)vpw / 1280.0;
         R.scissor[0] += (int)floor((double)dx * px_per_v + 0.5);
         R.scissor[1] += (int)floor((double)dy * px_per_v + 0.5);
         R.dyn_dirty = 1;
@@ -6584,6 +6608,7 @@ static void exec(const Cmd *m, int depth) {
             }
         }
         if ((gcount || grecs) && R.pass_stores) pass_end();      /* a store earlier in this pass may be what the GPU reads: storage_barrier covers INDIRECT_COMMAND_READ */
+        if (R.depth.tex) g_uw_3d_frame = nvn_front_frame_next();
         g_dp_potential = gcount || grecs || have_count;
         LONG64 t0 = tk(); int ok = draw_prepare((unsigned)a[0]); g_tm[8] += tk() - t0;
         g_dp_potential = 0;
@@ -7652,9 +7677,13 @@ swap: ;
                 int W = (int)V.extent.width, H = (int)V.extent.height, pw = fl_s4[2], ph = fl_s4[3];
                 if (!gfx_options()->aspect_stretch && pw > 0 && ph > 0 && W > 0 && H > 0) {
                     long long ww = (long long)W * ph, hh = (long long)H * pw;      /* W/H against pw/ph, in integers */
+                    long long diff = ww > hh ? ww - hh : hh - ww;
                     int x0 = 0, y0 = 0, w = W, h = H;
-                    if (ww > hh + ph) { w = (int)((long long)H * pw / ph); x0 = (W - w) / 2; }          /* wider: bars left and right */
-                    else if (hh > ww + pw) { h = (int)((long long)W * ph / pw); y0 = (H - h) / 2; }     /* taller: bars top and bottom */
+                    /* 0.33% tolerance absorbs 4-pixel render-target alignment rounding (e.g. 2152x900 on 3440x1440, 2132x900 on 2560x1080/5120x2160) */
+                    if (diff * 300 > hh) {
+                        if (ww > hh + ph) { w = (int)((long long)H * pw / ph); x0 = (W - w) / 2; }          /* wider: bars left and right */
+                        else if (hh > ww + pw) { h = (int)((long long)W * ph / pw); y0 = (H - h) / 2; }     /* taller: bars top and bottom */
+                    }
                     if (x0 > 0 || y0 > 0) {
                         VkClearColorValue z; memset(&z, 0, sizeof z); z.float32[3] = 1.0f;
                         vkCmdClearColorImage(R.cmd, tgt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &sr);

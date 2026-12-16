@@ -483,12 +483,23 @@ void h_gfx_setup(Ctx *c) {
     f_71015555e4(c);
 }
 
+static int g_sb_handheld;
+
+static float sb_rendered_aspect(void) {
+    float a = sb_aspect();
+    if (a <= 0.0f) return 0.0f;
+    uint32_t w = 0, h = 0;
+    sb_dims(g_sb_handheld, &w, &h);
+    return (w > 0 && h > 0) ? (float)((double)w / (double)h) : a;
+}
+
 /* Patched at 0x71015572f8 (replacing: str w8, [sp, #0x60]) inside Hw::cGraphicDevice::initialize.
  * c->x[23]/c->x[27] are the NVN window texture size (docked), [sp+0x58]/[sp+0x60] are the active mode size. */
 void h_win_dims(Ctx *c) {
     wr32(c->x[31] + 0x60ULL, (uint32_t)c->x[8]);
-    if (sb_aspect() <= 0.0f) return;
     int handheld = ((uint32_t)c->x[8] == 720u);
+    g_sb_handheld = handheld;
+    if (sb_aspect() <= 0.0f) return;
     uint32_t dw, dh, aw, ah;
     sb_dims(0, &dw, &dh);
     sb_dims(handheld, &aw, &ah);
@@ -502,6 +513,7 @@ void h_win_dims(Ctx *c) {
  * w26 == 0 means docked, w26 != 0 means handheld; w27 = width, w25 = height. */
 void h_crop_dims(Ctx *c) {
     int handheld = ((uint32_t)c->x[26] != 0u);
+    g_sb_handheld = handheld;
     uint32_t w, h;
     sb_dims(handheld, &w, &h);
     c->x[27] = w;
@@ -518,7 +530,7 @@ void h_ui_ortho(Ctx *c) {
     float a = sb_aspect();
     if (a <= 0.0f || !base) return;
     uint32_t dw = 0, dh = 0;
-    sb_dims(0, &dw, &dh);
+    sb_dims(g_sb_handheld, &dw, &dh);
     double ra = (dw > 0 && dh > 0) ? (double)dw / (double)dh : (double)a;
     float l = 0.0f, r = 1280.0f, t = 0.0f, b = 720.0f;
     if (ra > 16.0 / 9.0 + 1e-4) {
@@ -576,7 +588,7 @@ void h_rt_targets_init(Ctx *c) {
  * For <16:9 (e.g. 16:10): Vert+ (sets aspect = target, temporarily expands vfov so horizontal FOV matches 16:9). */
 B3_FN void f_710152840c(Ctx *c);
 void h_cam_proj(Ctx *c) {
-    float a = sb_aspect();
+    float a = sb_rendered_aspect();
     uint64_t cam = (a > 0.0f && c->x[0]) ? rd64(c->x[0]) : 0;
     uint32_t saved_fov_bits = 0;
     int restore_fov = 0;

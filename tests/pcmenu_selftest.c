@@ -165,7 +165,16 @@ int main(int argc, char **argv) {
     int vs = row_of("vsync");                              /* a number in a row of words: the ends, as before */
     snprintf(g_raw[vs], sizeof g_raw[vs], "1");
     assert(nearest(vs, 1, 0) == 0 && nearest(vs, -1, 0) == row_count(vs) - 1);
-    g_raw[rs][0] = g_raw[ws][0] = g_raw[vs][0] = 0;
+    /* custom hand-edited aspect_ratio (only 1 numeric choice "16:9" + "auto"): left/right never get stuck */
+    int ar = row_of("aspect_ratio");
+    assert(ar >= 0);
+    snprintf(g_raw[ar], sizeof g_raw[ar], "21:9");
+    assert(!strcmp(k_rows[ar].val[nearest(ar, -1, 0)], "16:9") && !strcmp(k_rows[ar].val[nearest(ar, 1, 0)], "auto"));
+    snprintf(g_raw[ar], sizeof g_raw[ar], "16:10");
+    assert(!strcmp(k_rows[ar].val[nearest(ar, -1, 0)], "16:9") && !strcmp(k_rows[ar].val[nearest(ar, 1, 0)], "auto"));
+    snprintf(g_raw[ar], sizeof g_raw[ar], "4:3");
+    assert(!strcmp(k_rows[ar].val[nearest(ar, 1, 0)], "16:9") && !strcmp(k_rows[ar].val[nearest(ar, -1, 0)], "auto"));
+    g_raw[rs][0] = g_raw[ws][0] = g_raw[vs][0] = g_raw[ar][0] = 0;
     assert(gfx_options()->present == 0);                   /* the last vsync line wins: clock */
     assert(gfx_ini_get("vsync", buf, sizeof buf) && !strcmp(buf, "clock"));
     assert(fabsf(gfx_options()->aspect_ratio - 21.0f / 9.0f) < 1e-5f && fabs(atof(getenv("RECOMPS_ASPECT")) - 21.0 / 9.0) < 1e-5);      /* <w>:<h>, handed on */
@@ -396,6 +405,43 @@ int main(int argc, char **argv) {
         free(px);
         assert(gfx_option_set("frame_time_overlay", "off") && gfx_options()->overlay == 0);
         assert(pcmenu_kind() == 0 && !pcmenu_panel_size(1920, 1080, r2, &g3));
+    }
+    /* ultrawide HUD area locking & live unlock when Aspect ratio changes away from 16:9 */
+    {
+        int ha = row_of("hud_area");
+        assert(ha == ar + 1);
+        /* while RECOMPS_ASPECT is active (2.333333), hud_area stays unlocked even if aspect_ratio is set to 16:9 */
+        set_value(ar, 0);
+        assert(g_cur[ar] == 0 && g_lock_why[ha] == 0);
+        /* when running at 16:9 (no RECOMPS_ASPECT), hud_area locks at 16:9 and unlocks when aspect_ratio becomes auto */
+        unsetenv("RECOMPS_ASPECT");
+        g_cur[ar] = 1; set_value(ar, 0);
+        assert(g_cur[ar] == 0 && g_lock_why[ha] == 4);
+        set_value(ar, 1);
+        assert(g_cur[ar] == 1 && g_lock_why[ha] == 0);
+        set_value(ar, 0);
+        assert(g_cur[ar] == 0 && g_lock_why[ha] == 4);
+    }
+    /* first-start shader prep screen across 16:9, 21:9, 32:9, and 16:10 */
+    {
+        static const struct { const char *name; int w, h; } sizes[] = {
+            {"prep_16_9_1280x720", 1280, 720},
+            {"prep_21_9_1680x720", 1680, 720},
+            {"prep_32_9_2560x720", 2560, 720},
+            {"prep_16_10_1280x800", 1280, 800},
+        };
+        pcmenu_prep_show(62, 5120, 8250, 14, 0, "AMD Radeon RX 7900 XTX  \xC2\xB7  Vulkan 1.3");
+        for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+            int r[4]; unsigned gen = 0;
+            assert(pcmenu_panel_size(sizes[i].w, sizes[i].h, r, &gen) == 3);
+            assert(r[0] == 0 && r[1] == 0 && r[2] == sizes[i].w && r[3] == sizes[i].h);
+            uint8_t *px = malloc((size_t)r[2] * r[3] * 4);
+            pcmenu_panel_read(px, r[2], r[3]);
+            char pp[300]; snprintf(pp, sizeof pp, "%s/%s.bmp", dir, sizes[i].name);
+            save_bmp(pp, px, r[2], r[3]);
+            free(px);
+        }
+        pcmenu_prep_hide();
     }
     /* a new version over a player's file: its comments and keys, the player's values and keys, the old file kept */
     char old[320], bak[330];
