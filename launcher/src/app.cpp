@@ -186,11 +186,18 @@ int next_option(const SettingDef& d, const std::string& value, int dir)
 	if (const int i = option_index(d, value); i >= 0)
 		return (i + dir + n) % n;
 	double v0, v1, o0, o1, b0 = 0, b1 = 0;
-	int best = -1;
+	int best = -1, any = 0;
 	for (int k = 0, num = numbers(value.c_str(), v0, v1); k < n && num; k++)
-		if (numbers(d.options[size_t(k)].first, o0, o1) && (dir > 0 ? before(v0, v1, o0, o1) : before(o0, o1, v0, v1)) &&
+	{
+		if (!numbers(d.options[size_t(k)].first, o0, o1))
+			continue;
+		any++;
+		if ((dir > 0 ? before(v0, v1, o0, o1) : before(o0, o1, v0, v1)) &&
 			(best < 0 || (dir > 0 ? before(o0, o1, b0, b1) : before(b0, b1, o0, o1))))
 			best = k, b0 = o0, b1 = o1;
+	}
+	if (any == 1)
+		return best >= 0 ? best : (numbers(d.options[0].first, o0, o1) ? n - 1 : 0);
 	return best >= 0 ? best : dir > 0 ? 0 : n - 1;
 }
 std::string read_setting(const std::string& config, const SettingDef& d)
@@ -200,10 +207,23 @@ std::string read_setting(const std::string& config, const SettingDef& d)
 		return ini_get(ini, "", "width", "1280") + "x" + ini_get(ini, "", "height", "720");
 	return ini_get(ini, d.section, d.key, default_value(d));
 }
-// borderless and fullscreen take the monitor's size, so the window size row is greyed out (pcmenu.c's lock 3)
+bool aspect_is_169(const std::string& v)
+{
+	if (SDL_strcasecmp(v.c_str(), "auto") == 0)
+		return false;
+	float a = 0.f, b = 0.f;
+	int n = std::sscanf(v.c_str(), "%f:%f", &a, &b);
+	float r = n == 2 && b > 0.f ? a / b : n == 1 ? a : 0.f;
+	return !(r >= 0.25f && r <= 8.f) || std::fabs(r - 16.f / 9.f) < 0.005f;
+}
+// rows that do nothing now are greyed out: window size when not windowed (pcmenu.c's lock 3), HUD area at 16:9 (lock 4)
 bool setting_off(const std::string& config, const SettingDef& d)
 {
-	return !std::strcmp(d.key, "size") && ini_get(config + d.file, "", "window", "windowed") != "windowed";
+	if (!std::strcmp(d.key, "size"))
+		return ini_get(config + d.file, "", "window", "windowed") != "windowed";
+	if (!std::strcmp(d.key, "hud_area"))
+		return aspect_is_169(ini_get(config + d.file, "", "aspect_ratio", "16:9"));
+	return false;
 }
 void write_setting(const std::string& config, const SettingDef& d, const std::string& value)
 {

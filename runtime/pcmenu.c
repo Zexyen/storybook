@@ -280,6 +280,22 @@ static void page_switch(int page, int restore_sel) {
 }
 static void page_go(void) { page_switch(0, -1); }          /* the first row shown on Main */
 static void sec_go(int sec) { g_sec = (sec + 3) % 3; page_switch(0, -1); }      /* another of Main's sections, at its first row */
+static int aspect_is_169_str(const char *v) {
+    if (!v || !v[0] || !_stricmp(v, "auto")) return 0;
+    float a = 0.0f, b = 0.0f;
+    int n = sscanf(v, "%f:%f", &a, &b);
+    float r = n == 2 && b > 0.0f ? a / b : n == 1 ? a : 0.0f;
+    return !(r >= 0.25f && r <= 8.0f) || fabsf(r - 16.0f / 9.0f) < 0.005f;
+}
+static int running_aspect_is_uw(void) {
+    const char *e = getenv("RECOMPS_ASPECT");
+    float a = e ? (float)atof(e) : 0.0f;
+    return a >= 0.25f && a <= 8.0f && fabsf(a - 16.0f / 9.0f) >= 0.005f;
+}
+static int hud_area_locked(int ar_idx) {
+    if (running_aspect_is_uw() || ar_idx < 0 || ar_idx >= NROW) return 0;
+    return g_cur[ar_idx] == 0 || (g_cur[ar_idx] < 0 && aspect_is_169_str(g_raw[ar_idx]));
+}
 static void menu_init(void) {                              /* the first opening: the file's values = what runs */
     const GfxOptions *o = gfx_options();
     char v[64];
@@ -294,6 +310,8 @@ static void menu_init(void) {                              /* the first opening:
         else if (r->apply == A_SIZE) snprintf(v, sizeof v, "%dx%d", o->width, o->height);      /* SB_WINDOW included */
         else if (!strcmp(r->key, "frame_rate")) snprintf(v, sizeof v, "%d", o->frame_rate);      /* SB_FRAME_RATE and 60..960 clamp included */
         else if (r->apply == A_CUT) snprintf(v, sizeof v, "%d", o->cutscene_fps == 60 ? 60 : 30);
+        else if (!strcmp(r->key, "aspect_ratio") && g_env_set[i] && getenv("RECOMPS_ASPECT")) snprintf(v, sizeof v, "%s", getenv("RECOMPS_ASPECT"));
+        else if (!strcmp(r->key, "hud_area")) snprintf(v, sizeof v, "%s", o->hud_centre ? "16:9" : "screen");      /* RECOMPS_HUD_CENTRE included */
         else if (r->apply == A_PROMPTS) snprintf(v, sizeof v, "%s", nnpad_prompts_setting());
         else if (r->apply == A_LAYOUT) snprintf(v, sizeof v, "%s", nnpad_layout_setting());
         else if (r->apply == A_DEADZONE) snprintf(v, sizeof v, "%s", nnpad_deadzone_setting());
@@ -307,7 +325,7 @@ static void menu_init(void) {                              /* the first opening:
             else snprintf(g_raw[i], sizeof g_raw[i], "%s", v);
         }
         g_start[i] = g_cur[i];
-        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale") || !strcmp(r->key, "hud_upscale")) ? 2 : r->apply == A_SIZE && g_cur[i - 1] ? 3 : 0;   /* 3: not windowed (the window row is the one above) */
+        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale") || !strcmp(r->key, "hud_upscale")) ? 2 : r->apply == A_SIZE && g_cur[i - 1] ? 3 : !strcmp(r->key, "hud_area") && i > 0 && !strcmp(k_rows[i - 1].key, "aspect_ratio") && hud_area_locked(i - 1) ? 4 : 0;   /* 3: not windowed; 4: 16:9 aspect ratio */
     }
     controls_sync();
     if (!row_on(g_sel)) page_go();
@@ -1076,6 +1094,7 @@ static void draw_panel_words(int W, int H, float s) {
     else if (g_status[0]) { snprintf(st_txt, sizeof st_txt, "%s", g_status); sc = C_FOREST; }
     else if (g_lock_why[g_sel] == 1) { snprintf(st_txt, sizeof st_txt, "Set by environment variable %s", k_rows[g_sel].env); sc = C_MUTE; }
     else if (g_lock_why[g_sel] == 3) { snprintf(st_txt, sizeof st_txt, "Borderless and fullscreen use the monitor's size"); sc = C_MUTE; }
+    else if (g_lock_why[g_sel] == 4) { snprintf(st_txt, sizeof st_txt, "Only applies with Aspect ratio other than 16:9"); sc = C_MUTE; }
     else if (g_lock_why[g_sel] == 2) { snprintf(st_txt, sizeof st_txt, "Set by profile = low in graphics.ini"); sc = C_MUTE; }
     else if (row_restart(g_sel)) { snprintf(st_txt, sizeof st_txt, "Saved; applies %s", k_rows[g_sel].apply == A_SCALE ? "when this panel closes" : "at the next start"); sc = C_INK; dot = 1; }
     else if (g_cur[g_sel] != g_start[g_sel]) { snprintf(st_txt, sizeof st_txt, "Applied and saved"); sc = C_FOREST; }
@@ -1171,17 +1190,18 @@ static void draw_prep_ground(int W, int H, float s) {
             if (d2 < 1.0f) { float m = (1.0f - d2) * (1.0f - d2) * 0.50f; put(x, y, C_PAPER, m); }
         }
     }
-    pb_draw_vine(W * 0.484f, 128.0f * s, H - 104.0f * s, s, &rng, 0);
+    float sw = 1280.0f * s, sh = 720.0f * s, ox = ((float)W - sw) * 0.5f, oy = ((float)H - sh) * 0.5f;
+    pb_draw_vine(ox + sw * 0.484f, oy + 128.0f * s, oy + sh - 104.0f * s, s, &rng, 0);
     /* Left-page static header and calm footnote */
-    float lx = 104.0f * s;
-    text(&g_f_uib, lx, (int)(110 * s), "STORYBOOK  \xC2\xB7  FIRST START", 13 * s, C_FOREST, 2.8f * s);
-    text(&g_f_head, lx, (int)(164 * s), "Preparing shaders", 42 * s, C_INK, 1.6f * s);
-    text(&g_f_head, lx + 2 * s, (int)(196 * s), "Your copy is being drawn, page by page.", 17 * s, C_INK_SOFT, 0.5f * s);
-    text(&g_f_ui, lx, (int)(548 * s), "First start only  \xC2\xB7  closing the window keeps what is done.", 15 * s, C_MUTE, 0.5f * s);
-    text(&g_f_ui, 128.0f * s, (int)(H - 64 * s), g_prep.info, 14 * s, C_MUTE, 0.8f * s);
+    float lx = ox + 104.0f * s;
+    text(&g_f_uib, lx, (int)(oy + 110 * s), "STORYBOOK  \xC2\xB7  FIRST START", 13 * s, C_FOREST, 2.8f * s);
+    text(&g_f_head, lx, (int)(oy + 164 * s), "Preparing shaders", 42 * s, C_INK, 1.6f * s);
+    text(&g_f_head, lx + 2 * s, (int)(oy + 196 * s), "Your copy is being drawn, page by page.", 17 * s, C_INK_SOFT, 0.5f * s);
+    text(&g_f_ui, lx, (int)(oy + 548 * s), "First start only  \xC2\xB7  closing the window keeps what is done.", 15 * s, C_MUTE, 0.5f * s);
+    text(&g_f_ui, ox + 128.0f * s, (int)(oy + sh - 64 * s), g_prep.info, 14 * s, C_MUTE, 0.8f * s);
 }
 static void draw_prep(int W, int H) {
-    float s = scale_of(W, H);
+    float s = scale_of(W, H), sw = 1280.0f * s, sh = 720.0f * s, ox = ((float)W - sw) * 0.5f, oy = ((float)H - sh) * 0.5f;
     alloc_panel(W, H);
     if (!g_px) return;
     g_rect[0] = 0; g_rect[1] = 0; g_rect[2] = W; g_rect[3] = H;
@@ -1194,7 +1214,7 @@ static void draw_prep(int W, int H) {
     } else memcpy(g_px, g_bg, (size_t)W * H * 4);
     /* Right page: progressive 7-pine forest + moon drawing and big percentage readout */
     float fsc = s * 0.92f;
-    float fx = W * 0.535f, fy = 86.0f * s;
+    float fx = ox + sw * 0.535f, fy = oy + 86.0f * s;
     pb_draw_forest(fx, fy, fsc, g_prep.pct / 100.0f);
     char t[96];
     snprintf(t, sizeof t, "%d%%", g_prep.pct);
@@ -1203,16 +1223,16 @@ static void draw_prep(int W, int H) {
     float endx = text(&g_f_head, rx, rbase, t, 58 * s, C_INK, 1.5f * s);
     text(&g_f_head, endx + 14 * s, rbase - (int)(4 * s), g_prep.reading ? "READING" : "SHADERS", 18 * s, C_FOREST, 2.8f * s);
     /* Left page: stage count, ETA, and ragged-brush progress ribbon */
-    float lx = 100.0f * s, barw = W * 0.484f - lx - 56.0f * s;
+    float lx = ox + 100.0f * s, barw = ox + sw * 0.484f - lx - 56.0f * s;
     if (g_prep.reading) snprintf(t, sizeof t, "Reading the game data");
     else snprintf(t, sizeof t, "%lld of about %lld stages", g_prep.done, g_prep.total);
-    text(&g_f_head, lx, (int)(320 * s), t, 22 * s, C_INK, 0.8f * s);
+    text(&g_f_head, lx, (int)(oy + 320 * s), t, 22 * s, C_INK, 0.8f * s);
     if (g_prep.eta >= 0) snprintf(t, sizeof t, "About %d:%02d remaining", g_prep.eta / 60, g_prep.eta % 60);
     else snprintf(t, sizeof t, "Estimating time remaining");
-    text(&g_f_ui, lx, (int)(352 * s), t, 17 * s, C_INK_SOFT, 0.3f * s);
-    rect((int)lx, (int)(392 * s), (int)barw, (int)(12 * s), C_SAGE, 0.35f);
+    text(&g_f_ui, lx, (int)(oy + 352 * s), t, 17 * s, C_INK_SOFT, 0.3f * s);
+    rect((int)lx, (int)(oy + 392 * s), (int)barw, (int)(12 * s), C_SAGE, 0.35f);
     float f = pb_clamp(g_prep.pct / 100.0f, 0.0f, 1.0f);
-    if (f > 0.01f) pb_draw_brush(lx - 2 * s, 386 * s, barw * f + 6 * s, 24 * s, C_BRUSH, 0, 101ULL);
+    if (f > 0.01f) pb_draw_brush(lx - 2 * s, oy + 386 * s, barw * f + 6 * s, 24 * s, C_BRUSH, 0, 101ULL);
 }
 void pcmenu_prep_show(int pct, long long done, long long total, int eta, int reading, const char *info) {
     AcquireSRWLockExclusive(&g_lock);
@@ -1369,6 +1389,10 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
         /* fallthrough */
     case A_SIZE: if (!display_window_apply()) g_nowin = 1; break;
     case A_SCALE: if (!g_open) add_work(4); break;         /* (the panel: when it closes) */
+    case A_RESTART:
+        if (!strcmp(r->key, "aspect_ratio") && i + 1 < NROW && !strcmp(k_rows[i + 1].key, "hud_area") && g_lock_why[i + 1] != 1)
+            g_lock_why[i + 1] = hud_area_locked(i) ? 4 : 0;
+        break;
     default: break;
     }
     printf("pcmenu: %s = %s (%s)\n", r->key, r->val[k], !row_restart(i) ? "applied" : r->apply == A_SCALE ? "applies when the panel closes" : "applies at the next start");
@@ -1383,13 +1407,14 @@ static int before2(double a0, double a1, double b0, double b1) { return a0 < b0 
  * (1.4 -> 1.2 or 1.6, 16:10 -> 16:9 on the left); none that way: the ends when round (wrap), else -1 (stays) */
 static int nearest(int i, int dir, int wrap) {
     double v0, v1, o0, o1, b0 = 0, b1 = 0;
-    int n = row_count(i), best = -1, num = numbers2(g_raw[i], &v0, &v1), any = 0;      /* any: a row of numbers */
+    int n = row_count(i), best = -1, num = numbers2(g_raw[i], &v0, &v1), any = 0;      /* any: how many numeric choices the row has */
     for (int k = 0; k < n && num && k_rows[i].apply != A_PAD_BIND; k++) {
         if (!numbers2(k_rows[i].val[k], &o0, &o1)) continue;
-        any = 1;
+        any++;
         if ((dir > 0 ? before2(v0, v1, o0, o1) : before2(o0, o1, v0, v1)) &&
             (best < 0 || (dir > 0 ? before2(o0, o1, b0, b1) : before2(b0, b1, o0, o1)))) { best = k; b0 = o0; b1 = o1; }
     }
+    if (any == 1) return best >= 0 ? best : (numbers2(k_rows[i].val[0], &o0, &o1) ? n - 1 : 0);
     return best >= 0 ? best : wrap || !any ? (dir > 0 ? 0 : n - 1) : -1;
 }
 static void change(int i, int dir, int wrap) {             /* wrap 0 (left / right): stops at the ends; 1 (A, a click): round */
