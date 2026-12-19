@@ -2018,14 +2018,7 @@ void App::tick()
 		job = Job::none;
 		if (runner.exit_code && !play_after_stop)
 		{
-			build_error.clear();
-			bool after = false;
-			for (const std::string& l : runner.lines)
-			{
-				if (after && build_error.size() < 600)
-					build_error += (build_error.empty() ? "" : " ") + l.substr(std::min(l.size(), l.find_first_not_of(' ')));
-				after |= l.find("FAILED") != std::string::npos;
-			}
+			build_error = runner.reason;
 			for (const std::string& l : runner.lines)
 				if (const size_t at = l.find("sbbuild: "); build_error.empty() && at != std::string::npos)
 					build_error = l.substr(at + 9);
