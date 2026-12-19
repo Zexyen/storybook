@@ -28,6 +28,7 @@ bool BuildRunner::start(const std::string& repo_dir, const std::vector<std::stri
 	repo = repo_dir;
 	current.clear();
 	failed.clear();
+	reason.clear();
 	done.clear();
 	lines.clear();
 	runtimes.clear();
@@ -117,6 +118,9 @@ void BuildRunner::line(const std::string& l)
 		}
 		return;
 	}
+	// the FAILED line is a step line and is not kept in lines: what follows it is why
+	if (!failed.empty() && reason.size() < 600)
+		reason += (reason.empty() ? "" : " ") + l.substr(std::min(l.size(), l.find_first_not_of(' ')));
 	if (l.rfind("runtimes: ", 0) == 0)
 		runtimes.push_back(l);
 	lines.push_back(l);
