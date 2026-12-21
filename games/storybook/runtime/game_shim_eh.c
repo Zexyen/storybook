@@ -288,7 +288,7 @@ void h_frame_clock(Ctx *c) {
 
     game_cutscene_now = cutscene_fixed;
     g_fps_forced = !stock30_on() && cutscene_fixed && (game_cutscene_fps == 60 || uncap_on());
-    g_one_pass = g_fps_forced;
+    __atomic_store_n(&g_one_pass, g_fps_forced, __ATOMIC_RELEASE);
 
     int mode = load_fixed ? 2 : cutscene_fixed ? (g_fps_forced ? 3 : 1) : fixed ? 4 : 0;
     if (mode != last_mode) {
@@ -408,6 +408,44 @@ void h_ground_snap(Ctx *c) {
     c->v[6].f[0] = s6;
 }
 
+/* Synthetic BL hook at six sites across the event timeline player (f_7101411500 and helpers
+ * f_7101418bf8, f_7101421220, f_71014219d4, f_7101422044, f_7101422114). Each checks
+ * `(state_flags & 0x50000000) == 0x50000000` via `bics wzr, w_mask, w_sf` (w_mask = 0x50000000)
+ * to pick a 2-tick timeline frame quantum in stock 30 fps 2-pass cutscenes vs 1 tick in 60 fps
+ * scenes. With cutscene_fps=60 or RECOMPS_UNCAP=1 (g_one_pass != 0), h_main_pass runs one pass
+ * per presented frame while keeping state_flags 0x50000000 set, so a 2-tick hold rewind at
+ * storybook page-turn prompts (L - 2 -> L - 1 -> L - 2) presents both frames and oscillates
+ * the 3D camera at 30 Hz. Replacing the 0x50000000 mask with ~0u while g_one_pass is active
+ * selects the engine's native 1-tick quantum (holding at the cut's final frame L - 1, vs L - 2
+ * on stock 30 fps's second pass) across 60..960 fps while leaving stock 30 fps (g_one_pass == 0)
+ * bit-identical. */
+void h_ev_quantum(Ctx *c) {
+    uint64_t mask = __atomic_load_n(&g_one_pass, __ATOMIC_ACQUIRE) ? 0xffffffffULL : 0x50000000ULL;
+    switch (c->x[30]) {
+    case 0x7101411668ULL: /* f_7101411500 @ 0x7101411664: ldr w24, [x25, #168] */
+        c->x[24] = (uint64_t)rd32(c->x[25] + 168ULL);
+        c->x[21] = mask;
+        break;
+    case 0x7101419ea8ULL: /* f_7101418bf8 @ 0x7101419ea4: mov w12, #0x50000000 */
+        c->x[12] = mask;
+        break;
+    case 0x71014212b4ULL: /* f_7101421220 @ 0x71014212b0: mov w16, #0x50000000 */
+        c->x[16] = mask;
+        break;
+    case 0x7101421a54ULL: /* f_71014219d4 @ 0x7101421a50: mov w15, #0x50000000 */
+        c->x[15] = mask;
+        break;
+    case 0x7101422084ULL: /* f_7101422044 @ 0x7101422080: mov w11, #0x50000000 */
+        c->x[11] = mask;
+        break;
+    case 0x7101422130ULL: /* f_7101422114 @ 0x710142212c: mov w10, #0x50000000 */
+        c->x[10] = mask;
+        break;
+    default:
+        break;
+    }
+}
+
 void h_main_pass(Ctx *c) {
     if (c->x[30] == SB_MAIN_PASS_RET) {
         if (g_fps_forced) {
@@ -418,12 +456,13 @@ void h_main_pass(Ctx *c) {
                 memcpy((void *)(uintptr_t)SB_PRESENT_REQ_ADDR, &zero, 4);
             }
         }
-        if (g_one_pass) {
+        int one_pass = __atomic_load_n(&g_one_pass, __ATOMIC_ACQUIRE);
+        if (one_pass) {
             /* Skip Pass 2 (bit 28 of x20 checked at L_7100ffa0bc) and alternate Kind 1 / Kind 2
              * (bit 27 of state_flags and x20: clearing both prevents L_7100ffa140 from double-running
              * deferred post-pass hooks that Kind 2 runs inline). */
             c->x[20] &= ~(uint64_t)0x10000000ULL;
-            if (scene_second(&g_half, g_one_pass)) {
+            if (scene_second(&g_half, one_pass)) {
                 state_flags_set(state_flags() & ~0x08000000u);
                 c->x[20] &= ~(uint64_t)0x08000000ULL;
             }
