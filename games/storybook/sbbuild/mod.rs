@@ -104,6 +104,7 @@ pub const HOST_OVERRIDES: &[(i64, &str)] = &[
     (0x7101583f80, "win_dims"),        // synthetic BL hook at 0x71015572f8: swapchain & active screen dims
     (0x7101583f84, "crop_dims"),       // synthetic BL hook at 0x7100ffa9d0: per-frame window crop dims
     (0x7101583f88, "ui_ortho"),        // synthetic BL hook at 0x710100262c: 2D UI/movie ortho cameras
+    (0x7101583f8c, "ground_snap"),     // synthetic BL hook at 0x7100581c68: dt-scale 0.49m ground-snap allowance
 ];
 
 fn encode_bl(pc: i64, target: i64) -> Result<u32, String> {
@@ -134,6 +135,7 @@ pub fn patches(im: &mut Image) -> Result<(), String> {
     patch_word(im, 0x71015572f8, 0xb90063e8, encode_bl(0x71015572f8, 0x7101583f80)?)?;
     patch_word(im, 0x7100ffa9d0, 0x1a880139, encode_bl(0x7100ffa9d0, 0x7101583f84)?)?;
     patch_word(im, 0x710100262c, 0xb900b135, encode_bl(0x710100262c, 0x7101583f88)?)?;
+    patch_word(im, 0x7100581c68, 0x3dc09272, encode_bl(0x7100581c68, 0x7101583f8c)?)?;
     im.fps_counters = counters();
     Ok(())
 }

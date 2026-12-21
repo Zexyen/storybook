@@ -369,6 +369,45 @@ void h_frame_clock(Ctx *c) {
     }
 }
 
+static float sb_rdf32(uint64_t addr) {
+    uint32_t bits = rd32(addr);
+    float f;
+    memcpy(&f, &bits, 4);
+    return f;
+}
+
+/* Patched at 0x7100581c68 (replacing: ldr q18, [x19, #576]) inside the character ground-snap check
+ * (f_7100581a04). When grounded with vel.y <= 0, the game snaps pos.y back to the floor if
+ * pos.y < ground.y + s6 + 1e-7, where s6 = (vel.y < 0 ? vel.y : 0) + 0.49f. That 0.49 m/frame
+ * allowance assumes stock 30 fps (dt = 2.0 60 Hz frames): above 30 fps, scripted incremental lifts
+ * that raise pos.y directly without clearing grounded or setting vel.y > 0 (such as Amadan Dubh's
+ * Em0300_OnCannon jump at 25 m/s: +0.80 m/frame at 30 fps vs +0.41 m/frame at 60 fps) fall below
+ * 0.49 m and get snapped back to the floor forever.
+ * Scale the per-frame allowance by dt / 2.0 (exact match at stock 30 fps) and the downward vel.y
+ * term by dt (matching pos += vel * dt in f_7100581680) so flat-ground footing, slope sticking,
+ * and upward escape speed remain consistent from 30 to 960 fps. */
+void h_ground_snap(Ctx *c) {
+    memcpy(&c->v[18], (const void *)(uintptr_t)(c->x[19] + 576ULL), 16);
+    if (stock30_on()) return;
+    uint32_t grounded = (uint32_t)c->x[8];
+    float vy = c->v[1].f[0];
+    if (!grounded || !(vy <= 0.0f)) return;
+    uint64_t beh = c->x[20];
+    uint64_t tnp = beh ? rd64(beh + 2016ULL) : 0;
+    uint64_t tn = rd64(tnp ? tnp : 0x7101db5880ULL);
+    float dt;
+    if (tn) {
+        dt = sb_rdf32(tn + 44ULL);
+    } else {
+        dt = rd64(0x71050c0810ULL) ? sb_rdf32(0x7101db5834ULL) : 1.0f;
+    }
+    if (!(dt > 0.0f) || dt >= 2.0f) return;
+    float s6 = 0.49f * (dt * 0.5f);
+    if (vy < 0.0f) s6 += vy * dt;
+    memset(&c->v[6], 0, 16);
+    c->v[6].f[0] = s6;
+}
+
 void h_main_pass(Ctx *c) {
     if (c->x[30] == SB_MAIN_PASS_RET) {
         if (g_fps_forced) {
