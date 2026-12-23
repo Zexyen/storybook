@@ -1297,11 +1297,40 @@ struct VTex {
     uint32_t touch_gen, attach_gen;                /* bumped on layout change / upload / write; matches g_attach_gen while bound as target */
     int rs; float sx, sy;                          /* track O: rs = 1 when the image is scaled from the game's texture, smaller or larger (w, h are the image's; sx, sy = image / game; PR #8) */
     int post;                                      /* [storybook] issue 118: of the picture's scale (after FSR), not the scene's (rs_size) */
+    VkFormat gfmt;                                 /* [storybook] color_depth = 16: the game's format of a target made in 16 bits (rt16_on), else 0; bpb stays the game's */
+    int neg;                                       /* [storybook] color_depth = 16: drawn into since rt16_clamp: may hold values below 0 */
     uint32_t put_gen;                              /* [storybook] bumped on CPU upload (vt_put / write_region) */
     struct VTex *hud_up;                           /* [storybook] GPU-upscaled twin image for HUD/UI draws */
     uint32_t hud_up_gen;                           /* put_gen the hud_up twin was built from */
     VView *views; VTex *next, *prev;
 };
+/* [storybook] color_depth = 16 (from Moon River #74): the game's screen-class colour targets are made in 16 bits a colour. The
+ * scene, the tonemap's target and the glow chain are R11G11B10F, whose 6 bits of mantissa (5 for blue) are coarser than 8 bits
+ * near white: R16G16B16A16_SFLOAT. The window texture (RGBA8 / BGRA8): R16G16B16A16_UNORM, which clamps as it does. The scene's
+ * other RGBA8 targets stay: they hold packed data, whose rounding to 8 bits the game's shaders count on (in 16 bits the ink
+ * outlines disappeared and plants turned black). The picture is dithered once at the present (hdr_pass). What the game reads
+ * or writes with the CPU goes through its own format (a temporary and a blit: rs_temp, vt->gfmt). R11G11B10F has no alpha: it
+ * reads as 1, so the 16-bit image's alpha is kept at 1 (g_rt16_a1); and it holds nothing below 0, which some of the game's
+ * materials write, so rt16_clamp cuts that off before the image is read. Latched at the first image. */
+static int g_rt16 = -1;
+static uint32_t g_rt16_a1;                         /* the open pass: a chanmask bit per target whose alpha is not written */
+static LONG64 g_rt16_images, g_rt16_demoted;
+static Tex *g_rt16_keep[64];                       /* textures that went back to the game's format (rt16_demote) */
+static int g_rt16_nkeep;
+static int rt16_kept(const Tex *t) { for (int i = 0; i < g_rt16_nkeep; i++) if (g_rt16_keep[i] == t) return 1; return 0; }
+static void rt16_keep_forget(const Tex *t) { for (int i = 0; i < g_rt16_nkeep; i++) if (g_rt16_keep[i] == t) { g_rt16_keep[i] = g_rt16_keep[--g_rt16_nkeep]; return; } }
+static int rt16_on(void) {
+    if (g_rt16 < 0) {
+        const VkFlags blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+        const VkFlags need = blit | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        g_rt16 = gfx_options()->color_depth16;
+        if (g_rt16) {
+            g_rt16 = fmt_supported(VK_FORMAT_R16G16B16A16_UNORM, need) && fmt_supported(VK_FORMAT_R16G16B16A16_SFLOAT, need) && fmt_supported(VK_FORMAT_B10G11R11_UFLOAT_PACK32, blit);
+            printf("nvn_vk_rt16: color_depth = 16: %s\n", g_rt16 ? "the game's screen targets are made in 16 bits a colour" : "stays 8 bits: the GPU cannot draw, blend, filter and blit 16-bit colour"); fflush(stdout);
+        }
+    }
+    return g_rt16;
+}
 /* ---- Track O: internal resolution scale (graphics.ini resolution_scale; SB_VK_SCALE wins; plan\phases\O1_options.md, session 7).
  * A texture of the screen class (2D, one layer, attachable, the game's size exactly 1920x1080 >> k, k = 0..6) gets an image
  * of round(size * scale); everything the game says in ITS pixels about such an image is converted where it is used:
@@ -1516,10 +1545,11 @@ static uint64_t rp_hash(const void *p, size_t n) {
     for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001B3ULL;
     return h;
 }
+static void rt16_clamp(VTex *vt);
 static VkFormat target_vkfmt(const TargetRef *r, const VTex *vt) {
     VkFormat f = vt->fmt;
     if ((r->view.set & 0x84) == 0x84 && r->view.format && r->view.format != r->tex->b.format &&
-        vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !vt->decode && !vt->expand) {
+        vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !vt->decode && !vt->expand && !vt->gfmt) {
         int ex, dec;
         VkFormat f2 = tex_vkfmt(r->view.format, &ex, &dec);
         if (f2 && !ex && !dec && fmt_aspect(f2) == VK_IMAGE_ASPECT_COLOR_BIT) f = f2;
@@ -1685,6 +1715,7 @@ static void vk_drop(int kind, void *host) {
     if (g_rs_nkeep && !g_rs_demoting) rs_keep_forget(t);      /* [storybook] finalized: a later texture at this address starts over */
     if (g_rs_npost && !g_rs_demoting) rs_post_forget(t);      /* [storybook] issue 118: the same for a tonemap target */
     if (!g_rs_demoting) t->rs_scene = 0;           /* [storybook] issue 41 */
+    if (g_rt16_nkeep && !g_rs_demoting) rt16_keep_forget(t);      /* [storybook] color_depth */
     if (!g_rs_demoting && (t == g_rs_fine_kept || t == g_rs_fine_full)) g_rs_fine_kept = g_rs_fine_full = NULL;      /* [storybook] issue 126 */
     if (g_hdr_tm == t && !g_rs_demoting) g_hdr_tm = NULL;
     VTex *vt = t->vk;
@@ -1722,7 +1753,7 @@ static VTex *rs_temp(VTex *like, int w, int h) {
     VTex *vt = calloc(1, sizeof *vt);
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     VkMemoryRequirements rq;
-    vt->magic = 0x56544558; vt->fmt = like->fmt; vt->aspect = like->aspect; vt->w = w; vt->h = h; vt->d = 1; vt->levels = 1; vt->layers = 1; vt->samples = 1;
+    vt->magic = 0x56544558; vt->fmt = like->gfmt ? like->gfmt : like->fmt; vt->aspect = like->aspect; vt->w = w; vt->h = h; vt->d = 1; vt->levels = 1; vt->layers = 1; vt->samples = 1;
     vt->bpb = like->bpb; vt->bw = like->bw; vt->bh = like->bh;
     ci.imageType = VK_IMAGE_TYPE_2D; ci.format = vt->fmt; ci.extent.width = (uint32_t)w; ci.extent.height = (uint32_t)h; ci.extent.depth = 1; ci.mipLevels = 1; ci.arrayLayers = 1;
     ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL; ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -1833,7 +1864,7 @@ static void vt_put(Tex *t, int level, int layer, int w, int h, int d, const void
     uint64_t off = ring_raw_host(data, size);      /* may submit what was recorded so far */
     free(tmp);
     pass_end(); cmd_begin();
-    if (vt->rs) {                                  /* track O: the texture's own memory holds the game's size */
+    if (vt->rs || vt->gfmt) {                      /* track O: the texture's own memory holds the game's size (color_depth: and format) */
         if (!vt->is3d && (uint32_t)layer < (uint32_t)vt->layers) rs_upload(vt, level, layer, off, row_stride && vt->bpb ? (uint32_t)(row_stride / vt->bpb) : 0, 0, 0, 0, w, h);
         R.upload_bytes += (LONG64)size;
         return;
@@ -1860,6 +1891,13 @@ static int rs_wants(Tex *t, const VTex *vt, int gw, int gh, int kind) {
     const TexBuilder *b = &t->b;
     return RS_ON && (((b->target == 1 || b->target == 5) && vt->layers == 1) || (b->target == 4 && rs_extra_class(gw, gh))) && !vt->decode && !b->packaged && rs_screen_class(gw, gh) && !(rs_ui_native() && wintex_is(t)) && !rs_keep_has(t) &&
            (vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT || (kind != 4 && fmt_supported(vt->fmt, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)));
+}
+/* [storybook] color_depth (rt16_on): a screen-class colour target of the game (COMPRESSIBLE, not pitch-linear, 2D, one level,
+ * layer and sample) is made in this 16-bit format; 0 = as it is. vt: as made in the game's format. */
+static VkFormat rt16_wants(const Tex *t, const VTex *vt) {
+    const TexBuilder *b = &t->b;
+    if (!(b->flags & 0x8) || (b->flags & 0x10) || b->target != 1 || vt->layers != 1 || vt->levels != 1 || vt->samples != 1 || b->packaged || vt->decode || vt->expand || !rs_screen_class(b->width, b->height) || rt16_kept(t)) return VK_FORMAT_UNDEFINED;
+    return vt->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32 ? VK_FORMAT_R16G16B16A16_SFLOAT : (vt->fmt == VK_FORMAT_R8G8B8A8_UNORM || vt->fmt == VK_FORMAT_B8G8R8A8_UNORM) && wintex_is(t) ? VK_FORMAT_R16G16B16A16_UNORM : VK_FORMAT_UNDEFINED;
 }
 static VTex *vt_get2(Tex *t, int sync) {
     VTex *vt = t->vk;
@@ -1898,13 +1936,19 @@ static VTex *vt_get2(Tex *t, int sync) {
             if (vt->levels > lv) vt->levels = lv;
             g_rs_images++;
         }
+        VkFormat f16 = rt16_wants(t, vt);
+        if (f16 && rt16_on()) {                    /* [storybook] color_depth */
+            vt->gfmt = vt->fmt; vt->fmt = f16;
+            if (!vt->rs) vt->sx = vt->sy = 1.0f;   /* the uploads and read-backs go through rs_upload / rs_temp at 1:1 */
+            g_rt16_images++;
+        }
         {   /* [storybook] TEST ONLY: SB_VK_RTLOG=1: each distinct 2D image of an attachable format (game size, format, layers, scaled) once */
             static int on = -1; static uint64_t seen[512]; static int nseen;
             if (on < 0) on = getenv("SB_VK_RTLOG") != NULL;
             if (on && (b->target == 1 || b->target == 5 || b->target == 4) && !vt->decode && (vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT || fmt_supported(vt->fmt, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))) {
                 uint64_t key = (uint64_t)b->width << 40 | (uint64_t)b->height << 24 | (uint64_t)b->format << 8 | (uint64_t)vt->layers ^ (uint64_t)b->flags << 56, k;
                 for (k = 0; k < (uint64_t)nseen && seen[k] != key; k++) {}
-                if (k == (uint64_t)nseen && nseen < 512) { seen[nseen++] = key; printf("nvn_vk_rt: TEST: image %dx%d format 0x%x target %d layers %d levels %d samples %d flags 0x%x -> %s (frame %lld)\n", b->width, b->height, b->format, b->target, vt->layers, vt->levels, vt->samples, (unsigned)b->flags, vt->rs ? "scaled" : "game size", nvn_front_frame_next()); }
+                if (k == (uint64_t)nseen && nseen < 512) { seen[nseen++] = key; printf("nvn_vk_rt: TEST: image %dx%d format 0x%x target %d layers %d levels %d samples %d flags 0x%x -> %s%s (frame %lld)\n", b->width, b->height, b->format, b->target, vt->layers, vt->levels, vt->samples, (unsigned)b->flags, vt->rs ? "scaled" : "game size", vt->gfmt ? ", 16 bits a colour" : "", nvn_front_frame_next()); }
             }
         }
         ci.format = vt->fmt; ci.extent.width = (uint32_t)vt->w; ci.extent.height = (uint32_t)vt->h; ci.extent.depth = (uint32_t)(vt->is3d ? vt->d : 1);
@@ -1934,7 +1978,7 @@ static VTex *vt_get2(Tex *t, int sync) {
             VkImageSubresourceRange sr = {vt->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
             vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             if (vt->samples == 1) {
-                if (can_color) { VkClearColorValue z; memset(&z, 0, sizeof z); vkCmdClearColorImage(R.cmd, vt->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &sr); }
+                if (can_color) { VkClearColorValue z; memset(&z, 0, sizeof z); if (vt->gfmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32) z.float32[3] = 1.0f; vkCmdClearColorImage(R.cmd, vt->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &sr); }
                 else { VkClearDepthStencilValue z = {0.0f, 0}; vkCmdClearDepthStencilImage(R.cmd, vt->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &sr); }
                 /* [Recomps#1] finding 130: the clear and the texels copied in next (vt_put, rs_upload, a copy into the image) are
                  * two transfer writes in the same layout, which vt_layout does not separate: without this barrier the order is
@@ -1974,6 +2018,57 @@ static VTex *vt_get2(Tex *t, int sync) {
     return vt;
 }
 static VTex *vt_get(Tex *t) { return vt_get2(t, 1); }
+/* [storybook] color_depth: t's image made again (in 16 bits or the game's format, as rt16_wants and rt16_on say now), the texels
+ * blitted over. A command buffer is being recorded, no pass is open. */
+static VTex *rt16_remake(Tex *t, VTex *vt) {
+    t->vk = NULL;
+    VTex *nv = vt_get2(t, 0);
+    VkImageBlit b;
+    memset(&b, 0, sizeof b);
+    b.srcSubresource.aspectMask = b.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; b.srcSubresource.layerCount = b.dstSubresource.layerCount = 1;
+    b.srcOffsets[1].x = vt->w; b.srcOffsets[1].y = vt->h; b.srcOffsets[1].z = 1; b.dstOffsets[1].x = nv->w; b.dstOffsets[1].y = nv->h; b.dstOffsets[1].z = 1;
+    vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); vt_layout(nv, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdBlitImage(R.cmd, vt->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, nv->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
+    vt_garbage(vt);
+    return nv;
+}
+/* [storybook] color_depth: a target used in a way its 16-bit image cannot stand for (a storage image, a view in another format,
+ * an MSAA resolve) goes back to the game's format for the rest of its life, its texels kept. May end the pass. */
+static VTex *rt16_demote(Tex *t, const char *why) {
+    VTex *vt = t->vk;
+    if (!vt || !vt->gfmt || g_rt16_nkeep >= 64) return vt;
+    g_rt16_keep[g_rt16_nkeep++] = t;
+    pass_end(); cmd_begin();
+    vt = rt16_remake(t, vt);
+    if (g_rt16_demoted++ < 8) { printf("nvn_vk_rt16: a %dx%d target of format 0x%x goes back to the game's format: %s\n", t->b.width, t->b.height, t->b.format, why); fflush(stdout); }
+    return vt;
+}
+/* [storybook] color_depth: the view names another format than the target's own (RGBA <-> BGRA too) */
+static int rt16_view_bad(const VTex *vt, const View *v) {
+    int ex, dec;
+    return vt->gfmt && (v->set & 0x84) == 0x84 && v->format && v->format != vt->t->b.format && tex_vkfmt(v->format, &ex, &dec) != vt->gfmt;
+}
+/* TEST ONLY: SB_COLOR_DEPTH=alt: the screen targets flip between 16 bits (frames 0..29 of every 60) and the game's formats
+ * (30..59): an A/B of the same scene in one run (render thread, after a present). */
+static void rt16_alt(LONG64 frame) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SB_COLOR_DEPTH"); on = e && !strcmp(e, "alt") && rt16_on(); }
+    if (!on || frame % 30) return;
+    int want = (frame / 30) % 2 == 0, n = 0;
+    if (g_rt16 == want) return;
+    g_rt16 = want;
+    pass_end(); cmd_begin();
+    for (VTex *vt = g_vtex_all, *next; vt; vt = next) {
+        Tex *t = vt->t;
+        next = vt->next;
+        if (!t || t->dead || t->vk != vt || (want ? vt->gfmt || !rt16_wants(t, vt) : !vt->gfmt)) continue;
+        rt16_remake(t, vt);
+        n++;
+    }
+    cmd_wait_all();
+    garbage_collect();
+    printf("nvn_vk_rt16: TEST: frame %lld: %d screen targets now in %s\n", (long long)frame, n, want ? "16 bits" : "the game's formats");
+}
 /* [storybook] The scale changed while the game runs (nvn_vk_pcmenu_job): render thread, between two commands of the game, perhaps
  * in a frame. Every target of the screen class gets an image of the new size with the old texels blitted over (the game does
  * not draw them all again: a paused scene is a picture it drew once); R.col and R.depth name textures, so the next pass takes
@@ -2108,7 +2203,7 @@ static VkImageView vt_view(VTex *vt, const EView *e, int dim, int attach) {
     int ex, dec;
     n->e = *e; n->vtype = dim; n->attach = attach;
     ci.image = vt->img; ci.format = vt->fmt;
-    if (vt->t && e->format != vt->t->b.format && vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !vt->decode && !vt->expand) { VkFormat f = tex_vkfmt(e->format, &ex, &dec); if (f && !ex && !dec && fmt_aspect(f) == VK_IMAGE_ASPECT_COLOR_BIT) ci.format = f; }
+    if (vt->t && e->format != vt->t->b.format && vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !vt->decode && !vt->expand && !vt->gfmt) { VkFormat f = tex_vkfmt(e->format, &ex, &dec); if (f && !ex && !dec && fmt_aspect(f) == VK_IMAGE_ASPECT_COLOR_BIT) ci.format = f; }
     if (attach >= 2) ci.format = (VkFormat)(attach - 2);      /* [storybook] a storage view in the shader's typed format (resolve_image) */
     if (attach == 1) {
         ci.viewType = VK_IMAGE_VIEW_TYPE_2D; ci.subresourceRange.aspectMask = vt->aspect;
@@ -2633,12 +2728,15 @@ static int pass_begin(void) {
     cmd_begin();
     if (rs_render_scale() != rs_scale()) for (int i = 0; i < R.ncol; i++) rs_scene_target(i);      /* [storybook] issue 41 */
     R.pass_rs = 0;
+    uint32_t a1 = 0;
     memset(ca, 0, sizeof ca); memset(&da, 0, sizeof da);
     for (int i = 0; i < R.ncol; i++) {
         Tex *t = R.col[i].tex;
         ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO; ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         if (!t || t->dead) continue;
         VTex *vt = vt_get(t);
+        if (rt16_view_bad(vt, &R.col[i].view)) vt = rt16_demote(t, "the game draws into it through a view of another format");      /* [storybook] color_depth */
+        if (vt->gfmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32) { a1 |= 8u << (i * 4); vt->neg = 1; }
         if (vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { nvn_vk_missing("a depth format bound as colour target"); continue; }
         if (!vt->can_color) { static int nc_log; if (nc_log++ < 8) printf("nvn_vk: skipping non-attachable colour target fmt 0x%x (vk %d)\n", t->b.format, (int)vt->fmt); continue; }
         t->gpu_written = 1; vt->drawn = 1; vt->attach_gen = g_attach_gen;
@@ -2649,6 +2747,7 @@ static int pass_begin(void) {
         if (!w) { w = lw; h = lh; if (vt->rs) { R.pass_rs = 1; R.pass_sx = vt->sx; R.pass_sy = vt->sy; } }
         else if (D.use_rp) { if (lw < w) w = lw; if (lh < h) h = lh; }
     }
+    if (a1 != g_rt16_a1) { g_rt16_a1 = a1; R.dyn3_dirty = 1; }
     if (R.depth.tex && !R.depth.tex->dead) {
         VTex *vt = vt_get(R.depth.tex);
         R.depth.tex->gpu_written = 1; vt->attach_gen = g_attach_gen;
@@ -3007,6 +3106,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
         int rs_special = is_movie;
         if (c && rs_pyramid_next(t->b.format, t->b.width, t->b.height, v->in_attr, c->b.format, c->b.width, c->b.height) && RS_ON && rs_keep_has(t)) { rs_keep_level(c); rs_special = 1; }
         VTex *vt = vt_get(t);
+        if (rt16_view_bad(vt, &view)) vt = rt16_demote(t, "the game reads it through a view of another format");      /* [storybook] color_depth (may end the pass) */
         if (s == 1 && t == g_rs_fine_kept && rs_fine_on() && R.ncol && R.col[0].tex && rs_extra_class(R.col[0].tex->b.width, R.col[0].tex->b.height)) {      /* [storybook] issue 126: the mist reads the scaled depth */
             Tex *f = g_rs_fine_full;
             VTex *fv = f && !f->dead ? vt_get(f) : NULL;
@@ -3030,7 +3130,7 @@ static void resolve_sampler(int s, VStage *v, int i) {
                  ((dim == DIM_CUBE || dim == DIM_CUBEA) && (have == DIM_2DA) && e.nlay >= 6 && vt->w == vt->h);
         if (ok && vt->samples == 1) {
             if (attached && have_targets_live()) { if (!vt->feedback) { vt->feedback = 1; R.feedback++; pass_end(); } vt_layout(vt, VK_IMAGE_LAYOUT_GENERAL); }
-            else vt_layout(vt, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            else { rt16_clamp(vt); vt_layout(vt, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); }
             g_dtex[g_ndtex].view = vt_view(vt, &e, dim, 0); g_dtex[g_ndtex].layout = vt->layout;
             if (dither && dim == DIM_2D) { g_dtex[g_ndtex].view = dither; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_GENERAL; }
             if (hudup) { g_dtex[g_ndtex].view = hudup; g_dtex[g_ndtex].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
@@ -3228,7 +3328,7 @@ static void set_dynamic_state3(int samples) {
     uint32_t cnt = V.props.limits.maxColorAttachments < 8 ? V.props.limits.maxColorAttachments : 8;
     for (int i = 0; i < 8; i++) {
         const uint8_t *b = R.blend[i];
-        n.en[i] = R.blend_on >> i & 1; n.wm[i] = (R.chanmask >> (i * 4)) & 15;
+        n.en[i] = R.blend_on >> i & 1; n.wm[i] = ((R.chanmask & ~g_rt16_a1) >> (i * 4)) & 15;
         n.eq[i].srcColorBlendFactor = blend_factor(b[0]); n.eq[i].dstColorBlendFactor = blend_factor(b[1]); n.eq[i].colorBlendOp = blend_op(b[4]);
         n.eq[i].srcAlphaBlendFactor = blend_factor(b[2]); n.eq[i].dstAlphaBlendFactor = blend_factor(b[3]); n.eq[i].alphaBlendOp = blend_op(b[5]);
     }
@@ -4885,6 +4985,10 @@ static int resolve_image(int s, VStage *v, int k) {
         rs_demote(t);
         vt = vt_get(t);
     }
+    if (vt && vt->gfmt) {                          /* [storybook] color_depth */
+        vt = rt16_demote(t, "the game binds it as a storage image");
+        if (vt->gfmt) { nvn_vk_missing("a storage image access to a 16-bit target (color_depth = 16)"); return 0; }
+    }
     if (s == 1 && R.ncol == 1 && R.col[0].tex && rs_keep_has(t)) {      /* [storybook] issue 126: this draw's colour target is the same picture at twice the size (#5548: the depth of every pixel) */
         Tex *c = R.col[0].tex;
         if (c->b.format != t->b.format && c->b.width == 2 * t->b.width && c->b.height == 2 * t->b.height) { g_rs_fine_kept = t; g_rs_fine_full = c; }
@@ -5349,7 +5453,7 @@ static int draw_prepare(unsigned prim) {
     memset(&k, 0, sizeof k);
     k.vs = vs->id; k.fs = fs ? fs->id : 0; k.topo_class = tess ? 3 : tclass[prim]; k.logic = R.logic; k.sshade = fs ? (uint8_t)R.prog[1]->sample_shading : 0;
     if (!D.has_eds3) {                             /* without extended dynamic state 3 this state is part of the key */
-        k.chanmask = R.chanmask; k.sample_mask = R.sample_mask; k.poly = R.poly[2] < 3 ? R.poly[2] : 2;
+        k.chanmask = R.chanmask & ~g_rt16_a1; k.sample_mask = R.sample_mask; k.poly = R.poly[2] < 3 ? R.poly[2] : 2;
         k.a2c = R.ms[1] != 0; k.dclamp = R.depth_clamp && D.f2.features.depthClamp; k.blend_on = R.blend_on;
         memcpy(k.blend, R.blend, sizeof k.blend);
     }
@@ -5649,7 +5753,7 @@ static void write_region(Tex *t, const View *vp, const int *r, const void *data,
     uint64_t bw = ((uint64_t)(rowlen ? rowlen : (uint64_t)r[3]) + vt->bw - 1) / vt->bw, bh = ((uint64_t)(rows ? rows : (uint64_t)r[4]) + vt->bh - 1) / vt->bh, size = bw * bh * vt->bpb * (uint64_t)depth;
     uint64_t off = ring_raw_host(data, size);
     pass_end(); cmd_begin();
-    if (vt->rs) { rs_upload(vt, level, layer, off, (uint32_t)rowlen, (uint32_t)rows, r[0], r[1], r[3], r[4]); t->gpu_written = 1; t->uploaded = 1; return; }      /* track O */
+    if (vt->rs || vt->gfmt) { rs_upload(vt, level, layer, off, (uint32_t)rowlen, (uint32_t)rows, r[0], r[1], r[3], r[4]); t->gpu_written = 1; t->uploaded = 1; return; }      /* track O; color_depth */
     vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy c;
     memset(&c, 0, sizeof c);
@@ -5695,7 +5799,7 @@ static size_t read_region(Tex *t, const View *vp, const int *r, void *out, int64
     c.imageSubresource.aspectMask = vt->aspect; c.imageSubresource.mipLevel = (uint32_t)level; c.imageSubresource.baseArrayLayer = vt->is3d ? 0 : (uint32_t)(layer + r[2]); c.imageSubresource.layerCount = vt->is3d ? 1 : (uint32_t)depth;
     c.imageOffset.x = r[0]; c.imageOffset.y = r[1]; c.imageOffset.z = vt->is3d ? r[2] : 0;
     c.imageExtent.width = (uint32_t)r[3]; c.imageExtent.height = (uint32_t)r[4]; c.imageExtent.depth = (uint32_t)(vt->is3d ? depth : 1);
-    if (vt->rs) {                                  /* track O: the game reads ITS rectangle: the image's part of it is blitted up to a temporary image of that size */
+    if (vt->rs || vt->gfmt) {                      /* track O: the game reads ITS rectangle: the image's part of it is blitted up to a temporary image of that size (color_depth: and of its format) */
         int lw = lvl_(vt->w, level), lh = lvl_(vt->h, level);
         VkImageBlit b;
         if (r[3] <= 0 || r[4] <= 0 || !fmt_supported(vt->fmt, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
@@ -5822,7 +5926,9 @@ static void blit_tex(Tex *s, const View *sv, const int *sr, Tex *d, const View *
     VkImageBlit b;
     d->gpu_written = 1;
     if (vs == vd) { nvn_vk_missing("CopyTextureToTexture within one texture"); return; }
+    if (vs->samples > 1 && vd->gfmt) vd = rt16_demote(d, "a multisample texture is resolved into it");      /* [storybook] color_depth: a resolve keeps the format */
     pass_end(); cmd_begin();
+    rt16_clamp(vs);
     vt_layout(vs, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); vt_layout(vd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     memset(&b, 0, sizeof b);
     b.srcSubresource.aspectMask = vs->aspect; b.srcSubresource.mipLevel = sv && (sv->set & 0x81) == 0x81 ? (uint32_t)sv->lvl0 : 0; b.srcSubresource.baseArrayLayer = sv && (sv->set & 0x82) == 0x82 && !vs->is3d ? (uint32_t)sv->lay0 : 0; b.srcSubresource.layerCount = 1;
@@ -6487,7 +6593,7 @@ static void exec(const Cmd *m, int depth) {
         if (sw > R.pass_w - sx) sw = R.pass_w - sx; if (sh > R.pass_h - sy) sh = R.pass_h - sy;
         if (sw <= 0 || sh <= 0) break;
         memset(&ca, 0, sizeof ca); memset(&cr, 0, sizeof cr);
-        ca.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; ca.colorAttachment = i; memcpy(&ca.clearValue.color, blob, 16);
+        ca.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; ca.colorAttachment = i; memcpy(&ca.clearValue.color, blob, 16); if (g_rt16_a1 >> (i * 4) & 8) ca.clearValue.color.float32[3] = 1.0f;
         cr.rect.offset.x = sx; cr.rect.offset.y = sy; cr.rect.extent.width = (uint32_t)sw; cr.rect.extent.height = (uint32_t)sh; cr.layerCount = 1;
         vkCmdClearAttachments(R.cmd, 1, &ca, 1, &cr);
         R.frame_clears++; nvn_front_count(2, 1);
@@ -6730,7 +6836,7 @@ static void exec(const Cmd *m, int depth) {
         vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageSubresourceRange sr = {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, 1, (uint32_t)(vt->is3d ? 0 : layer), 1};
         VkClearColorValue cv;
-        memcpy(&cv, blob + 48, 16);
+        memcpy(&cv, blob + 48, 16); if (vt->gfmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32) cv.float32[3] = 1.0f;
         vkCmdClearColorImage(R.cmd, vt->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &cv, 1, &sr);
         t->gpu_written = 1; t->uploaded = 1;
         if (g_dump_on) dump_tex_op(NULL, t, "cleartex");
@@ -6853,7 +6959,7 @@ static int dump_one(Tex *t) {                      /* no pass is open; returns t
     VTex *vt = t->vk;
     if (!vt || g_ndump >= g_dump_max || vt->samples > 1) return -1;
     VkFlags asp = vt->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : vt->aspect;
-    int bpb = asp == VK_IMAGE_ASPECT_DEPTH_BIT ? (vt->fmt == VK_FORMAT_D16_UNORM ? 2 : 4) : vt->bpb;
+    int bpb = asp == VK_IMAGE_ASPECT_DEPTH_BIT ? (vt->fmt == VK_FORMAT_D16_UNORM ? 2 : 4) : vt->gfmt ? 8 : vt->bpb;      /* (color_depth: a 16-bit target, vkfmt says so) */
     if (asp == VK_IMAGE_ASPECT_COLOR_BIT && (vt->bw != 1 || vt->bh != 1)) return -1;
     DumpRec *r = &g_dumps[g_ndump];
     uint64_t size = (uint64_t)vt->w * vt->h * bpb;
@@ -6965,13 +7071,14 @@ static DWORD WINAPI bmp_write_thread(LPVOID arg) {      /* [Recomps#1] encode an
 }
 static void save_bmp_vk(const char *path, VTex *vt) {
     VMem mem;
-    int w = vt->w, h = vt->h, bgr = vt->fmt == VK_FORMAT_B8G8R8A8_UNORM || vt->fmt == VK_FORMAT_B8G8R8A8_SRGB;
+    VkFormat gf = vt->gfmt ? vt->gfmt : vt->fmt;   /* color_depth: a 16-bit target is read back in the game's format (read_region) */
+    int w = vt->w, h = vt->h, bgr = gf == VK_FORMAT_B8G8R8A8_UNORM || gf == VK_FORMAT_B8G8R8A8_SRGB;
     if (vt->rs && getenv("SB_VK_SHOT_NATIVE") && atoi(getenv("SB_VK_SHOT_NATIVE"))) {      /* track O: the scaled image itself, texel for texel (the default below is the game's size, filtered up as the window shows it) */
         VMem m2;
         uint64_t size = (uint64_t)w * h * 4;
         VkBuffer buf = vbuf_new(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &m2);
         VkBufferImageCopy c;
-        if (vt->bpb != 4 || vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { vkDestroyBuffer(V.device, buf, NULL); vmem_free(m2); return; }
+        if (vt->bpb != 4 || vt->gfmt || vt->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { vkDestroyBuffer(V.device, buf, NULL); vmem_free(m2); return; }
         pass_end(); cmd_begin();
         VkImageLayout was = vt->layout;
         vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -7091,11 +7198,12 @@ static void overlay_draw(VkImage dst) {                /* dst: the swapchain ima
  * 8-bit picture. The pass below then reads the tone map's target of this frame next to the picture and adds what it holds
  * above white, where the picture still shows the scene: where the two differ (the HUD, a menu, the PC panel) nothing is
  * added. So menus, the HUD and movies stay at or below white, and no image of the game changes its format.
- * shortcut: R11G11B10F has 6 bits of mantissa (5 for blue): steps of 1.5 % above white. A floating-point target of the
- * tone map (as rs_promote remakes it) if a glow shows bands. */
+ * shortcut: R11G11B10F has 6 bits of mantissa (5 for blue): steps of 1.5 % above white; color_depth = 16 has none of that.
+ * [storybook] With color_depth = 16 the same pass runs in SDR too: the picture is 16 bits, and the pass dithers it to the
+ * swapchain's 8 bits (HDR10: 10 bits) once, after the HUD, the overlay and the PC panel. */
 static struct {
-    VkImage img; VMem mem; VkImageView view; VkFormat fmt; uint32_t w, h;          /* the 8-bit picture */
-    VkSampler smp; VkDescriptorSetLayout dl; VkPipelineLayout pl; VkDescriptorPool dp; VkDescriptorSet set[8]; unsigned iset;      /* a set per present, 8 in turn: the frames in flight read theirs */
+    VkImage img; VMem mem; VkImageView view; VkFormat fmt; uint32_t w, h;          /* the 8-bit picture (color_depth = 16: 16 bits) */
+    VkSampler smp; VkDescriptorSetLayout dl; VkPipelineLayout pl; VkDescriptorPool dp; VkDescriptorSet set[NSLOT]; unsigned iset;      /* a set per present, NSLOT in turn: the frames in flight read theirs */
     LONG64 frame; float rect[4];                   /* [storybook] the present's frame and where its blit put the game's picture in the window (w 0: nowhere) */
     VkShaderModule vs, fs; VkPipeline pipe; VkFormat pipe_fmt;
     VkFramebuffer fbs[16];                         /* [issue 55] swapchain framebuffers when D.use_rp */
@@ -7247,7 +7355,7 @@ static VkImage hdr_picture(VkFormat fmt) {
         g_hdr.mem = vmem_alloc(rq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
         VKC(vkBindImageMemory(V.device, g_hdr.img, g_hdr.mem.mem, g_hdr.mem.off));
         VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        vi.image = g_hdr.img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = VK_FORMAT_B8G8R8A8_UNORM;
+        vi.image = g_hdr.img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt == VK_FORMAT_R16G16B16A16_UNORM ? fmt : VK_FORMAT_B8G8R8A8_UNORM;
         vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; vi.subresourceRange.levelCount = 1; vi.subresourceRange.layerCount = 1;
         VKC(vkCreateImageView(V.device, &vi, NULL, &g_hdr.view));
         g_hdr.fmt = fmt; g_hdr.w = V.extent.width; g_hdr.h = V.extent.height;
@@ -7259,10 +7367,17 @@ static const char k_hdr_fs[] =
     "#version 460\n"
     "layout(set = 0, binding = 0) uniform sampler2D u_pic;\n"
     "layout(set = 0, binding = 1) uniform sampler2D u_tm;\n"      /* [storybook] the tone map's target (hdr_tm_view); rect.z 0: none */
-    "layout(push_constant) uniform PC { float scale; int pq; int srgb; float top; vec4 rect; } pc;\n"
+    "layout(push_constant) uniform PC { float scale; int pq; int srgb; float top; vec4 rect; int sdr; int dith; uint frame; } pc;\n"
     "layout(location = 0) out vec4 o_col;\n"
+    "uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }\n"
+    "vec3 dither_u() { uvec2 p = uvec2(gl_FragCoord.xy); uint a = pcg(p.x + pcg(p.y + pcg(pc.frame))), b = pcg(a), c = pcg(b); return vec3(a >> 8, b >> 8, c >> 8) * (1.0 / 16777216.0); }\n"      /* 0..1 a channel, new every frame */
     "void main() {\n"
     "    vec3 c = texelFetch(u_pic, ivec2(gl_FragCoord.xy), 0).rgb;\n"
+    "    if (pc.sdr != 0) {\n"                     /* SDR (color_depth = 16): the stored values, dithered to 8 bits; an exact k / 255 stays k */
+    "        if (pc.dith != 0) c = floor(c * 255.0 + dither_u() * 0.998 + 0.001) * (1.0 / 255.0);\n"
+    "        o_col = vec4(pc.sdr == 2 ? mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045))) : c, 1.0);\n"      /* 2: an sRGB view encodes it back */
+    "        return;\n"
+    "    }\n"
     "    vec2 uv = (gl_FragCoord.xy - pc.rect.xy) / max(pc.rect.zw, vec2(1.0));\n"
     "    if (pc.rect.z > 0.0 && uv == clamp(uv, 0.0, 1.0)) {\n"
     "        vec3 t = min(textureLod(u_tm, uv, 0.0).rgb, 64.0);\n"      /* (an infinity of the 11-bit format) */
@@ -7275,9 +7390,11 @@ static const char k_hdr_fs[] =
     "        l = mat3(0.6274040, 0.0690970, 0.0163916, 0.3292820, 0.9195400, 0.0880132, 0.0433136, 0.0113612, 0.8955950) * l;\n"
     "        vec3 p = pow(clamp(l, 0.0, 1.0), vec3(0.1593017578125));\n"
     "        l = pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), vec3(78.84375));\n"
+    "        if (pc.dith != 0) l += (dither_u() - 0.5) * (1.0 / 1023.0);\n"      /* 10 bits */
     "    }\n"
     "    o_col = vec4(l, 1.0);\n"
     "}\n";
+static VkPipeline tri_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout pl, VkFormat cf, const VkPipelineColorBlendAttachmentState *ba, const char *what);
 static VkPipeline hdr_pipeline(VkFormat cf) {
     if (g_hdr.pipe && g_hdr.pipe_fmt == cf) return g_hdr.pipe;
     if (!g_hdr.pl) {
@@ -7292,26 +7409,35 @@ static VkPipeline hdr_pipeline(VkFormat cf) {
         VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         li.bindingCount = 2; li.pBindings = b;
         VKC(vkCreateDescriptorSetLayout(V.device, &li, NULL, &g_hdr.dl));
-        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
+        VkPushConstantRange pr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 44};
         VkPipelineLayoutCreateInfo pli = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pli.setLayoutCount = 1; pli.pSetLayouts = &g_hdr.dl; pli.pushConstantRangeCount = 1; pli.pPushConstantRanges = &pr;
         VKC(vkCreatePipelineLayout(V.device, &pli, NULL, &g_hdr.pl));
-        VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16};
+        VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * NSLOT};
         VkDescriptorPoolCreateInfo dpi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpi.maxSets = 8; dpi.poolSizeCount = 1; dpi.pPoolSizes = &ps;
+        dpi.maxSets = NSLOT; dpi.poolSizeCount = 1; dpi.pPoolSizes = &ps;
         VKC(vkCreateDescriptorPool(V.device, &dpi, NULL, &g_hdr.dp));
-        VkDescriptorSetLayout dls[8];
-        for (int i = 0; i < 8; i++) dls[i] = g_hdr.dl;
+        VkDescriptorSetLayout dls[NSLOT];
+        for (int i = 0; i < NSLOT; i++) dls[i] = g_hdr.dl;
         VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool = g_hdr.dp; ai.descriptorSetCount = 8; ai.pSetLayouts = dls;
+        ai.descriptorPool = g_hdr.dp; ai.descriptorSetCount = NSLOT; ai.pSetLayouts = dls;
         VKC(vkAllocateDescriptorSets(V.device, &ai, g_hdr.set));
     }
     if (g_hdr.pipe) { vkDestroyPipeline(V.device, g_hdr.pipe, NULL); g_hdr.pipe = NULL; }      /* another swapchain format: the device was idle (swapchain_destroy) */
+    VkPipelineColorBlendAttachmentState ba;
+    memset(&ba, 0, sizeof ba); ba.colorWriteMask = 0xf;
+    g_hdr.pipe = tri_pipeline(g_hdr.vs, g_hdr.fs, g_hdr.pl, cf, &ba, "the HDR pass's pipeline: the picture goes out as SDR");
+    g_hdr.pipe_fmt = cf;
+    return g_hdr.pipe;
+}
+/* one triangle over one colour target of format cf, dynamic viewport and scissor; NULL: refused (said) */
+static VkPipeline tri_pipeline(VkShaderModule vs, VkShaderModule fs, VkPipelineLayout pl, VkFormat cf, const VkPipelineColorBlendAttachmentState *ba, const char *what) {
+    VkPipeline pipe = NULL;
     VkPipelineShaderStageCreateInfo st[2];
     memset(st, 0, sizeof st);
     st[0].sType = st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT; st[0].module = g_hdr.vs; st[0].pName = "main";
-    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; st[1].module = g_hdr.fs; st[1].pName = "main";
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT; st[0].module = vs; st[0].pName = "main";
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; st[1].module = fs; st[1].pName = "main";
     VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -7321,10 +7447,8 @@ static VkPipeline hdr_pipeline(VkFormat cf) {
     rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineColorBlendAttachmentState ba;
-    memset(&ba, 0, sizeof ba); ba.colorWriteMask = 0xf;
     VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    cb.attachmentCount = 1; cb.pAttachments = &ba;
+    cb.attachmentCount = 1; cb.pAttachments = ba;
     VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     ds.dynamicStateCount = 2; ds.pDynamicStates = dyn;
@@ -7334,11 +7458,52 @@ static VkPipeline hdr_pipeline(VkFormat cf) {
     if (D.use_rp) { RpKey rk; memset(&rk, 0, sizeof rk); rk.ncolor = 1; rk.cfmt[0] = (int32_t)cf; rk.samples = 1; rk.load_dont_care = 1; gi.renderPass = rp_get(&rk); }
     else gi.pNext = &ren;
     gi.stageCount = 2; gi.pStages = st; gi.pVertexInputState = &vin; gi.pInputAssemblyState = &ia; gi.pViewportState = &vps;
-    gi.pRasterizationState = &rs; gi.pMultisampleState = &ms; gi.pColorBlendState = &cb; gi.pDynamicState = &ds; gi.layout = g_hdr.pl;
-    VkResult r = vkCreateGraphicsPipelines(V.device, NULL, 1, &gi, NULL, &g_hdr.pipe);
-    if (r != VK_SUCCESS) { printf("nvn_vk_hdr: THE DRIVER REFUSED the HDR pass's pipeline (%s): the picture goes out as SDR\n", vk_result_name(r)); fflush(stdout); g_hdr.pipe = NULL; return NULL; }
-    g_hdr.pipe_fmt = cf;
-    return g_hdr.pipe;
+    gi.pRasterizationState = &rs; gi.pMultisampleState = &ms; gi.pColorBlendState = &cb; gi.pDynamicState = &ds; gi.layout = pl;
+    VkResult r = vkCreateGraphicsPipelines(V.device, NULL, 1, &gi, NULL, &pipe);
+    if (r != VK_SUCCESS) { printf("nvn_vk: THE DRIVER REFUSED (%s) %s\n", vk_result_name(r), what); fflush(stdout); return NULL; }
+    return pipe;
+}
+/* [storybook] color_depth = 16: a target that stands for R11G11B10F gets max(colour, 0), as that format would have stored it:
+ * one triangle blended with MAX, when it is about to be read after it was drawn into (measured: a few pixels a frame of -0.02
+ * in Chalkroot Hollow, which a square root in a post effect would turn into NaN). Ends the pass. */
+static struct { VkShaderModule vs, fs; VkPipelineLayout pl; VkPipeline pipe; int tried; } g_rt16_cl;
+static void rt16_clamp(VTex *vt) {
+    if (!vt->neg) return;
+    vt->neg = 0;
+    if (!g_rt16_cl.tried) {
+        g_rt16_cl.tried = 1;
+        g_rt16_cl.vs = module_from_glsl(0, k_hdr_vs, "16-bit target clamp, vertex stage", &g_spv_unused);
+        g_rt16_cl.fs = module_from_glsl(1, "#version 460\nlayout(location = 0) out vec4 o;\nvoid main() { o = vec4(0.0, 0.0, 0.0, 1.0); }\n", "16-bit target clamp, fragment stage", &g_spv_unused);
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        VKC(vkCreatePipelineLayout(V.device, &li, NULL, &g_rt16_cl.pl));
+        VkPipelineColorBlendAttachmentState ba;
+        memset(&ba, 0, sizeof ba); ba.blendEnable = VK_TRUE; ba.colorWriteMask = 0xf;
+        ba.srcColorBlendFactor = ba.dstColorBlendFactor = ba.srcAlphaBlendFactor = ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE; ba.colorBlendOp = ba.alphaBlendOp = VK_BLEND_OP_MAX;
+        if (g_rt16_cl.vs && g_rt16_cl.fs) g_rt16_cl.pipe = tri_pipeline(g_rt16_cl.vs, g_rt16_cl.fs, g_rt16_cl.pl, VK_FORMAT_R16G16B16A16_SFLOAT, &ba, "the pipeline that keeps 16-bit targets above 0: values below 0 stay in them");
+    }
+    if (!g_rt16_cl.pipe) return;
+    pass_end(); cmd_begin();
+    if (vt->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) image_barrier(vt->img, vt->aspect, vt->layout, vt->layout);      /* the blend reads what the game's pass wrote */
+    vt_layout(vt, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    EView e;
+    eview_of(vt->t, vt, NULL, &e); memset(e.swz, 0, 4); e.dsmode = 0;
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = vt_view(vt, &e, -1, 1); ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea.extent.width = (uint32_t)vt->w; ri.renderArea.extent.height = (uint32_t)vt->h; ri.layerCount = 1; ri.colorAttachmentCount = 1; ri.pColorAttachments = &ca;
+    VkViewport vp = {0, 0, (float)vt->w, (float)vt->h, 0, 1};
+    if (D.use_rp) {
+        RpKey rk; memset(&rk, 0, sizeof rk); rk.ncolor = 1; rk.cfmt[0] = (int32_t)vt->fmt; rk.samples = 1;
+        VkRenderPassBeginInfo rbi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rbi.renderPass = rp_get(&rk); rbi.framebuffer = fb_get(rbi.renderPass, &ca.imageView, 1, (uint32_t)vt->w, (uint32_t)vt->h); rbi.renderArea = ri.renderArea;
+        vkCmdBeginRenderPass(R.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+    } else vkCmdBeginRendering(R.cmd, &ri);
+    vkCmdBindPipeline(R.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_rt16_cl.pipe);
+    vkCmdSetViewport(R.cmd, 0, 1, &vp); vkCmdSetScissor(R.cmd, 0, 1, &ri.renderArea);
+    vkCmdDraw(R.cmd, 3, 1, 0, 0);
+    if (D.use_rp) vkCmdEndRenderPass(R.cmd); else vkCmdEndRendering(R.cmd);
+    R.pipe_bound = NULL; R.dyn_dirty = 1; R.dyn3_dirty = 1;
+    dsh_forget();
 }
 /* [storybook] The tone map's target of the frame being presented as a sampled image; NULL: none (no tone map draw in this
  * frame, the game's picture is not in the window, or the target cannot hold more than white). No pass is open. */
@@ -7351,6 +7516,7 @@ static VkImageView hdr_tm_view(void) {
     vt_layout(vt, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     return vt_view(vt, &e, DIM_2D, 0);
 }
+static VkFormat sc_fmt(void) { return V.hdr == 2 ? V.scrgb.format : V.hdr ? V.hdr10.format : V.format.format; }      /* the swapchain's */
 /* TEST ONLY: SB_HDR_SHOT=<frame>: the swapchain image of that presented frame, as the HDR pass wrote it, into
  * <SB_SHOT_DIR>/hdr_<frame>_<w>x<h>_<VkFormat>.raw (rows top first). Needs a swapchain that can be read (g_sc_src). */
 static struct { VkBuffer buf; VMem mem; uint64_t size; char path[300]; } g_hdr_shot;
@@ -7365,7 +7531,7 @@ static void hdr_shot_copy(uint32_t index) {        /* the swapchain image is in 
     c.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; c.imageSubresource.layerCount = 1; c.imageExtent.width = V.extent.width; c.imageExtent.height = V.extent.height; c.imageExtent.depth = 1;
     g_hdr_shot.size = (uint64_t)V.extent.width * V.extent.height * (uint64_t)bpp;
     g_hdr_shot.buf = vbuf_new(g_hdr_shot.size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &g_hdr_shot.mem);
-    snprintf(g_hdr_shot.path, sizeof g_hdr_shot.path, "%s%shdr_%lld_%ux%u_%d.raw", dir ? dir : "", dir ? "/" : "", (long long)want, V.extent.width, V.extent.height, (int)(V.hdr == 2 ? V.scrgb.format : V.hdr10.format));
+    snprintf(g_hdr_shot.path, sizeof g_hdr_shot.path, "%s%shdr_%lld_%ux%u_%d.raw", dir ? dir : "", dir ? "/" : "", (long long)want, V.extent.width, V.extent.height, (int)sc_fmt());
     image_barrier(V.images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     vkCmdCopyImageToBuffer(R.cmd, V.images[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_hdr_shot.buf, 1, &c);
     image_barrier(V.images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -7377,13 +7543,13 @@ static void hdr_shot_write(void) {                 /* at the next present */
     if (f) { fwrite(g_hdr_shot.mem.map, 1, (size_t)g_hdr_shot.size, f); fclose(f); printf("nvn_vk_hdr: TEST: %s written\n", g_hdr_shot.path); }
     vkDestroyBuffer(V.device, g_hdr_shot.buf, NULL); vmem_free(g_hdr_shot.mem); g_hdr_shot.buf = NULL; g_hdr_shot.size = 0;
 }
-/* vk_present2 in HDR: the 8-bit picture (TRANSFER_DST, written this frame) into the swapchain image, left in PRESENT_SRC. */
+/* vk_present2 in HDR, and in SDR with color_depth = 16: the picture (TRANSFER_DST, written this frame) into the swapchain image, left in PRESENT_SRC. */
 static void hdr_pass(uint32_t index, VkImage pic) {
     const GfxOptions *o = gfx_options();
     VkImageView tm = hdr_tm_view();
     image_barrier(pic, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     image_barrier(V.images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    VkFormat sf = V.hdr == 2 ? V.scrgb.format : V.hdr10.format;
+    VkFormat sf = sc_fmt();
     VkPipeline p = hdr_pipeline(sf);
     if (p && index < 16 && !V.views[index]) {      /* this swapchain image's view, at its first use */
         VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -7392,22 +7558,23 @@ static void hdr_pass(uint32_t index, VkImage pic) {
         VKC(vkCreateImageView(V.device, &vi, NULL, &V.views[index]));
     }
     if (p && index < 16 && V.views[index]) {
-        VkDescriptorSet set = g_hdr.set[g_hdr.iset++ & 7];
+        VkDescriptorSet set = g_hdr.set[g_hdr.iset++ % NSLOT];
         {   VkDescriptorImageInfo ii[2] = {{g_hdr.smp, g_hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {g_hdr.smp, tm ? tm : g_hdr.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
             VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
             for (int i = 0; i < 2; i++) { w[i].dstSet = set; w[i].dstBinding = (uint32_t)i; w[i].descriptorCount = 1; w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[i].pImageInfo = &ii[i]; }
             vkUpdateDescriptorSets(V.device, 2, w, 0, NULL);
         }
         float white = hdr_white(), peak = hdr_peak();
-        if (white != g_hdr.white_said || peak != g_hdr.peak_said) {
+        if (V.hdr && (white != g_hdr.white_said || peak != g_hdr.peak_said)) {
             g_hdr.white_said = white; g_hdr.peak_said = peak;
             printf("nvn_vk_hdr: the game's white is %.0f nits (%s), its values read with %s; the scene's bright parts go up to %.0f nits (%s)\n", (double)white,
                    o->hdr_paper_white > 0 ? "hdr_paper_white" : "auto: the desktop's brightness of SDR programs", o->hdr_srgb ? "the sRGB curve" : "gamma 2.2",
                    (double)peak, o->hdr_peak > 0 ? "hdr_peak" : g_hdr_peak_mn > 0 ? "auto: the monitor's peak" : "auto: 1000");
             fflush(stdout);
         }
-        struct { float scale; int32_t pq, srgb; float top, rect[4]; } pc = {V.hdr == 2 ? white / 80.0f : white / 10000.0f, V.hdr != 2, o->hdr_srgb, V.hdr == 2 ? peak / 80.0f : peak / 10000.0f,
-                                                                           {g_hdr.rect[0], g_hdr.rect[1], tm ? g_hdr.rect[2] : 0.0f, g_hdr.rect[3]}};
+        struct { float scale; int32_t pq, srgb; float top, rect[4]; int32_t sdr, dith; uint32_t frame; } pc = {V.hdr == 2 ? white / 80.0f : white / 10000.0f, V.hdr != 2, o->hdr_srgb, V.hdr == 2 ? peak / 80.0f : peak / 10000.0f,
+                                                                           {g_hdr.rect[0], g_hdr.rect[1], tm ? g_hdr.rect[2] : 0.0f, g_hdr.rect[3]},
+                                                                           V.hdr ? 0 : sf == VK_FORMAT_B8G8R8A8_SRGB ? 2 : 1, g_hdr.fmt == VK_FORMAT_R16G16B16A16_UNORM, (uint32_t)g_hdr.frame};
         VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         ca.imageView = V.views[index]; ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; ca.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -7673,7 +7840,8 @@ swap: ;
         if (vt) vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         cmd_begin();
         g_hdr.frame = frame; g_hdr.rect[2] = 0;
-        VkImage tgt = V.hdr ? hdr_picture(want) : V.images[index];      /* [Recomps#1] finding 147: in HDR the 8-bit picture, which hdr_pass writes into the swapchain image */
+        int own_pic = V.hdr || (rt16_on() && !g_hdr.broken);      /* [Recomps#1] finding 147: in HDR (and with color_depth = 16, dithered once there) a picture of our own, which hdr_pass writes into the swapchain image */
+        VkImage tgt = own_pic ? hdr_picture(rt16_on() && want == VK_FORMAT_B8G8R8A8_UNORM ? VK_FORMAT_R16G16B16A16_UNORM : want) : V.images[index];
         image_barrier(tgt, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         if (vt && vt->samples == 1 && !(progress && g_ovl.screen)) {      /* the first-run screen is ours: a dark picture, not the game's frame */
             VkImageBlit b;
@@ -7718,7 +7886,7 @@ swap: ;
         fl_capture(vt, fl_s4, frame, fl_layout);      /* session 13: 16x9 copy of what is presented, for the flash detector */
         overlay_draw(tgt);
         pcm_vk_draw(tgt);                             /* [storybook] the PC menu's panel (nvn_vk_pcmenu.c); nothing while it is closed */
-        if (V.hdr) hdr_pass(index, tgt);              /* [Recomps#1] finding 147: leaves the swapchain image in PRESENT_SRC */
+        if (own_pic) hdr_pass(index, tgt);            /* [Recomps#1] finding 147: leaves the swapchain image in PRESENT_SRC */
         else image_barrier(V.images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         InterlockedExchange(&g_hdr_var, hdr_var());   /* [storybook] the tone map stages of the next frame */
         tp[3] = tk();
@@ -7785,6 +7953,7 @@ swap: ;
         if (holdlog_on() && g_up_fr_tk * 1000 > 3 * fq.QuadPart) { static int nl; if (nl++ < 300) printf("nvn_vk_upl: frame %lld (%s): %d textures made or read at their use, %.1f MB, %.1f ms\n", (long long)frame, g_in_fight ? "fight" : "no fight", g_up_fr_n, (double)g_up_fr_bytes / 1048576.0, (double)g_up_fr_tk * 1000.0 / (double)fq.QuadPart); }
         g_up_fr_tk = g_up_fr_bytes = 0; g_up_fr_n = 0;
         tex_ahead(frame);
+        rt16_alt(frame);                           /* TEST ONLY */
     }
     rpt_begin();                                 /* [Recomps#1] to rpt_end below: the reports of this frame in one write */
 #define printf rpt_printf
@@ -8268,6 +8437,10 @@ static void vkd_shutdown(void) {
     hud_up_shutdown();                             /* [storybook] HUD upscaler (its images went with g_vtex_all) */
     hdr_views(0);                                  /* [Recomps#1] finding 147: the HDR pass */
     if (g_hdr.pipe) vkDestroyPipeline(V.device, g_hdr.pipe, NULL);
+    if (g_rt16_cl.pipe) vkDestroyPipeline(V.device, g_rt16_cl.pipe, NULL);
+    if (g_rt16_cl.pl) vkDestroyPipelineLayout(V.device, g_rt16_cl.pl, NULL);
+    if (g_rt16_cl.vs) vkDestroyShaderModule(V.device, g_rt16_cl.vs, NULL);
+    if (g_rt16_cl.fs) vkDestroyShaderModule(V.device, g_rt16_cl.fs, NULL);
     if (g_hdr.pl) { vkDestroyPipelineLayout(V.device, g_hdr.pl, NULL); vkDestroyDescriptorSetLayout(V.device, g_hdr.dl, NULL); vkDestroyDescriptorPool(V.device, g_hdr.dp, NULL); vkDestroySampler(V.device, g_hdr.smp, NULL); }
     if (g_hdr.vs) vkDestroyShaderModule(V.device, g_hdr.vs, NULL);
     if (g_hdr.fs) vkDestroyShaderModule(V.device, g_hdr.fs, NULL);

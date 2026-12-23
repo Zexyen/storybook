@@ -127,6 +127,7 @@ const std::vector<SettingDef>& setting_defs()
 		{"hdr_peak", "HDR peak", "Your monitor's peak brightness, for bright highlights",
 			{{"auto", "Auto"}, {"400", "400 nits"}, {"600", "600 nits"}, {"800", "800 nits"}, {"1000", "1000 nits"}, {"1500", "1500 nits"}, {"2000", "2000 nits"}, {"4000", "4000 nits"}}, 1},
 		{"hdr_gamma", "HDR gamma", "Gamma 2.2 (deep blacks) or sRGB (lighter darks)", {{"2.2", "Gamma 2.2"}, {"srgb", "sRGB"}}, 1},
+		{"color_depth", "Color depth", "16-bit keeps fine color steps in fog, glows and dark skies. Costs some GPU time.", {{"8", "8-bit (Game)"}, {"16", "16-bit"}}, 1, "8"},
 		{"aspect", "Picture fit", "Keep the picture's shape, or fill the window", {{"keep", "Keep shape"}, {"stretch", "Stretch"}}, 1},
 		{"aspect_ratio", "Aspect ratio", "Game picture shape; Auto follows the monitor",
 			{{"16:9", "16:9"}, {"auto", "Auto"}}, 1},

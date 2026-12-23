@@ -1266,12 +1266,13 @@ whole:;
  * Read at start by the workers. A predicted pipeline is written here only when a draw uses it. */
 typedef struct { uint32_t magic, compute; uint64_t vs_h, fs_h; PKey k; } PipeRec;
 #define PIPEREC_MAGIC (0x31455049u + MX_VK_VERSION)
+#define PIPES_BIN (rt16_on() ? "pipes16.bin" : "pipes.bin")      /* [storybook] color_depth = 16: the keys name other target formats, a list of their own */
 static void piperec_append(const PKey *k, VStage *vs, VStage *fs, int compute) {
     PipeRec r;
     memset(&r, 0, sizeof r);
     r.magic = PIPEREC_MAGIC; r.compute = (uint32_t)compute; r.vs_h = vs->h; r.fs_h = fs ? fs->h : 0;
     if (k) { r.k = *k; r.k.vs = r.k.fs = 0; }
-    FILE *fp = fopen(vkc_file("pipes.bin"), "ab");
+    FILE *fp = fopen(vkc_file(PIPES_BIN), "ab");
     if (fp) { fwrite(&r, 1, sizeof r, fp); fclose(fp); }
 }
 
@@ -1428,7 +1429,7 @@ static void pipe_warm(VStage *fs, int pass) {
     }
     memset(&p, 0, sizeof p);
     PKey *k = &p.k;
-    k->ncolor = g_warm_pass[pass].ncolor; if (k->ncolor) k->cfmt[0] = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    k->ncolor = g_warm_pass[pass].ncolor; if (k->ncolor) k->cfmt[0] = rt16_on() ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_B10G11R11_UFLOAT_PACK32;
     k->dfmt = VK_FORMAT_D32_SFLOAT_S8_UINT; k->samples = 1; k->poly = 2; k->logic = 3; k->sample_mask = 0xffffffffu; k->topo_class = 2;
     k->chanmask = g_warm_pass[pass].chanmask; k->blend_on = g_warm_pass[pass].blend_on;
     for (int i = 0; i < 8; i++) memcpy(k->blend[i], g_warm_pass[i ? 0 : pass].blend, 6);
@@ -2322,7 +2323,7 @@ static void prewarm_start(void) {
     if (getenv("SB_VK_CSCAN_REACH") && atoi(getenv("SB_VK_CSCAN_REACH")) > 0) g_cscan_reach = (uint64_t)atoi(getenv("SB_VK_CSCAN_REACH"));
     if (!D.has_vids) vlay_load();                  /* finding 116: the layout numbers pipes.bin's keys hold */
     int ahead = !(getenv("SB_VK_PREWARM") && !atoi(getenv("SB_VK_PREWARM")));
-    FILE *fp = ahead ? fopen(vkc_file("pipes.bin"), "rb") : NULL;
+    FILE *fp = ahead ? fopen(vkc_file(PIPES_BIN), "rb") : NULL;
     if (fp) {
         fseek(fp, 0, SEEK_END); long n = ftell(fp); fseek(fp, 0, SEEK_SET);
         g_pw_rec = malloc((size_t)n + 1);

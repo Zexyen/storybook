@@ -114,6 +114,8 @@ static const Row k_rows[] = {
      {"auto", "400", "600", "800", "1000", "1500", "2000", "4000"}, {"Auto", "400 nits", "600 nits", "800 nits", "1000 nits", "1500 nits", "2000 nits", "4000 nits"}, 0, 0},
     {"hdr_gamma", "HDR gamma", "How the game's colours are read with HDR on. Gamma 2.2: deep blacks, like an SDR monitor. sRGB: lighter dark tones.", NULL, "2.2", A_LIVE, 0,
      {"2.2", "srgb"}, {"Gamma 2.2", "sRGB"}, 0, 0},
+    {"color_depth", "Color depth", "16-bit: the scene, its glows and the window picture keep 16 bits a colour, so fog, glows and dark skies keep their fine steps. Costs some GPU time and memory. Applies at the next start.", "SB_COLOR_DEPTH", "8", A_RESTART, 0,
+     {"8", "16"}, {"8-bit (Game)", "16-bit"}, 0, 0},
     {"aspect", "Picture fit", "Keep shape: the picture keeps its shape, with black bars on a window of another shape. Stretch: it fills the window.", NULL, "keep", A_LIVE, 0,
      {"keep", "stretch"}, {"Keep shape", "Stretch"}, 0, 0},
     {"aspect_ratio", "Aspect ratio", "The shape of the game's picture. Auto follows the monitor's shape. Wider than 16:9 expands horizontally; 16:10 expands vertically. Applies at the next start.", "RECOMPS_ASPECT", "16:9", A_RESTART, 0,

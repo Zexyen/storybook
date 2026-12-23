@@ -160,6 +160,12 @@ static const char *const k_default_ini =
 ";   on: the game's moving noise over the picture. off: a clean picture; the vignette stays. Applies while the game runs.\r\n"
 "film_grain = on\r\n"
 "\r\n"
+"; color_depth = 8 | 16      (Vulkan)\r\n"
+";   16: the game's scene, its glows and the window picture are drawn with 16 bits a colour, so fog, glows and dark skies\r\n"
+";   keep their fine steps; the picture is dithered once at the present (10 bits in HDR10). Costs some GPU time and memory.\r\n"
+";   8: as the game draws it (8 to 11 bits a colour). Applies at the next start.\r\n"
+"color_depth = 8\r\n"
+"\r\n"
 "; upscaler = off | fsr3 | fsr3_quality | fsr3_balanced | fsr3_performance | fsr3_ultra_performance      (Vulkan; experimental)\r\n"
 ";   fsr3: AMD FSR 3.1 as anti-aliasing at the internal resolution: jagged edges, shimmer and the screen-door of fading\r\n"
 ";   objects are smoothed over frames.\r\n"
@@ -310,6 +316,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "latency")) g_gfx_latency = !_stricmp(val, "lowest") ? 2 : !_stricmp(val, "low") ? 1 : 0;      /* track L1 (display.c latency_mode) */
         else if (!_stricmp(key, "model_lod")) o->model_lod_high = !_stricmp(val, "highest");      /* [storybook] issue 86 */
         else if (!_stricmp(key, "film_grain")) o->no_film_grain = !_stricmp(val, "off");      /* [storybook] issue 86 */
+        else if (!_stricmp(key, "color_depth")) o->color_depth16 = atoi(val) == 16;      /* [storybook] from Moon River #74 */
         else if (!_stricmp(key, "upscaler")) o->upscaler = upscaler_of(val);      /* [storybook] issue 118 */
         else if (!_stricmp(key, "aspect")) o->aspect_stretch = !_stricmp(val, "stretch");      /* [Recomps#1] */
         else if (!_stricmp(key, "shader_prepare")) o->shader_prepare = !_stricmp(val, "background") ? 1 : !_stricmp(val, "off") ? 2 : 0;
@@ -335,6 +342,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         if (e && e[0]) { int v = atoi(e); o->frame_rate = v < 60 ? 60 : v > 960 ? 960 : v; }
     }
     if (getenv("SB_UPSCALER")) o->upscaler = upscaler_of(getenv("SB_UPSCALER"));      /* [storybook] issue 118 */
+    if (getenv("SB_COLOR_DEPTH")) o->color_depth16 = atoi(getenv("SB_COLOR_DEPTH")) == 16 || !strcmp(getenv("SB_COLOR_DEPTH"), "alt");      /* [storybook] (alt: TEST, nvn_vk_draw.c rt16_alt) */
     {   /* [storybook] the mip bias: -1, or SB_TEXTURE_LOD_BIAS (-3 .. 3) */
         const char *e = getenv("SB_TEXTURE_LOD_BIAS");
         if (e) o->texture_lod_bias = (float)atof(e);
@@ -392,8 +400,8 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     {   char pw[16]; static const char *const k_hdr[3] = {"auto", "off", "on"};      /* [Recomps#1] finding 147 */
         if (o->hdr_paper_white > 0) snprintf(pw, sizeof pw, "%.0f", o->hdr_paper_white); else snprintf(pw, sizeof pw, "auto");
         printf("graphics options: hdr=%s hdr_format=%s hdr_paper_white=%s hdr_gamma=%s hdr_peak=%.0f (0 = auto)\n", k_hdr[o->hdr], o->hdr_scrgb ? "scrgb" : "hdr10", pw, o->hdr_srgb ? "srgb" : "2.2", o->hdr_peak); }
-    printf("graphics options: upscaler=%s hud_upscale=%s\n", o->upscaler >= 0 && o->upscaler < N_UPSCALER ? k_upscaler[o->upscaler] : "off",
-           o->hud_upscale == 4 ? "4x" : o->hud_upscale == 2 ? "2x" : "off");      /* (Moon River issue 42) a log without it could not say what was set */
+    printf("graphics options: upscaler=%s hud_upscale=%s color_depth=%d\n", o->upscaler >= 0 && o->upscaler < N_UPSCALER ? k_upscaler[o->upscaler] : "off",
+           o->hud_upscale == 4 ? "4x" : o->hud_upscale == 2 ? "2x" : "off", o->color_depth16 ? 16 : 8);      /* (Moon River issue 42) a log without it could not say what was set */
     if (o->scale != 1.0f && o->renderer) printf("graphics options: resolution_scale=%.2f is ignored by the OpenGL renderer (Vulkan only)\n", o->scale);
     if (o->scale != 1.0f && (o->scale < 0.25f || o->scale > 3.0f)) printf("graphics options: resolution_scale=%.2f is outside 0.25 .. 3.0: the nearest of the two is used\n", o->scale);      /* PR #8 (stephenjayakar): above 1.0 allowed (nvn_vk_draw.c RS_MAX = 2.0) */
     fflush(stdout);
