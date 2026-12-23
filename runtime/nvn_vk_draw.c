@@ -1434,6 +1434,7 @@ static int rs_fine_on(void) {
 }
 static Tex *g_rs_post[64];                         /* [storybook] issue 118: tonemap targets made at the picture's scale (rs_promote) */
 static int g_rs_npost;
+static LONG64 g_rs_scene;                          /* [storybook] issue 41: colour targets put back at the scene's scale (rs_scene_target) */
 static int rs_post_has(const Tex *t) { for (int i = 0; i < g_rs_npost; i++) if (g_rs_post[i] == t) return 1; return 0; }
 static void rs_post_forget(const Tex *t) { for (int i = 0; i < g_rs_npost; i++) if (g_rs_post[i] == t) { g_rs_post[i] = g_rs_post[--g_rs_npost]; return; } }
 static int rs_keep_has(const Tex *t) { for (int i = 0; i < g_rs_nkeep; i++) if (g_rs_keep[i] == t) return 1; return 0; }
@@ -1683,6 +1684,7 @@ static void vk_drop(int kind, void *host) {
     lr_forget(t);                                  /* [Recomps#1] finding 118 */
     if (g_rs_nkeep && !g_rs_demoting) rs_keep_forget(t);      /* [storybook] finalized: a later texture at this address starts over */
     if (g_rs_npost && !g_rs_demoting) rs_post_forget(t);      /* [storybook] issue 118: the same for a tonemap target */
+    if (!g_rs_demoting) t->rs_scene = 0;           /* [storybook] issue 41 */
     if (!g_rs_demoting && (t == g_rs_fine_kept || t == g_rs_fine_full)) g_rs_fine_kept = g_rs_fine_full = NULL;      /* [storybook] issue 126 */
     if (g_hdr_tm == t && !g_rs_demoting) g_hdr_tm = NULL;
     VTex *vt = t->vk;
@@ -1696,6 +1698,22 @@ static void vk_drop(int kind, void *host) {
 static void rs_demote(Tex *t) {                     /* [storybook] made again at the game's size at its next use (g_rs_keep) */
     g_rs_keep[g_rs_nkeep++] = t; g_rs_demoted++;
     g_rs_demoting = 1; vk_drop(K_TEX, t); g_rs_demoting = 0;
+}
+/* [storybook] issue 41: a window-sized colour target drawn with the scene's depth of its size is a buffer of the scene (Origins'
+ * RGBA8 material and shadow buffers, RGB10A2 normals, R8 masks), not of the picture as its format made vt_get2 take it: at the
+ * picture's scale a pass that also has the scene's colour filled only its corner (Cheshire's outline at half size and place
+ * with FSR performance), and a pass with it alone lost its depth test. Made again at the scene's scale, before the pass.
+ * shortcut: what an earlier pass left in it is lost that one time; copy it over if a first frame shows it. */
+static VTex *vt_get(Tex *t);
+static void rs_scene_target(int i) {
+    Tex *c = R.col[i].tex, *d = R.depth.tex;
+    if (!c || !d || c->dead || d->dead || wintex_is(c) || rs_post_has(c) || c->b.width != d->b.width || c->b.height != d->b.height) return;
+    VTex *vc = vt_get(c), *vd = vt_get(d);
+    if (!vc->rs || !vc->post || !vd->rs || vd->post) return;
+    c->rs_scene = 1;
+    g_rs_demoting = 1; vk_drop(K_TEX, c); g_rs_demoting = 0;
+    R.col[i].tex = c; R.dyn_dirty = 1;
+    if (g_rs_scene++ == 0) printf("nvn_vk_scale: a %dx%d target of format 0x%x is drawn with the scene's depth: at the scene's scale\n", c->b.width, c->b.height, c->b.format);
 }
 static int lvl_(int v, int l) { v >>= l; return v > 0 ? v : 1; }
 /* Track O. A temporary image of w x h (one level, one layer, the format of `like`) for an upload into, or a read-back from,
@@ -1873,7 +1891,7 @@ static VTex *vt_get2(Tex *t, int sync) {
             /* [storybook] issue 118: the window's size (window textures, UI captures, a movie's Y plane) and the tonemap's targets.
              * Origins draws its scene at the window's 1600x900 too: its HDR colour (fsr_hdr's formats) and depth are of the scene's
              * scale unless the image is a window texture, or an upscaler mode would draw nothing smaller (Moon River issue 42) */
-            vt->post = (gw == g_rs_bw && gh == g_rs_bh && (wintex_is(t) || !(vt->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || vt->fmt == VK_FORMAT_R16G16B16A16_SFLOAT || (vt->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)))) || rs_post_has(t);
+            vt->post = !t->rs_scene && (gw == g_rs_bw && gh == g_rs_bh && (wintex_is(t) || !(vt->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || vt->fmt == VK_FORMAT_R16G16B16A16_SFLOAT || (vt->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)))) || rs_post_has(t);
             rs_size(gw, gh, vt->post, &vt->w, &vt->h);
             vt->rs = 1; vt->sx = (float)vt->w / (float)gw; vt->sy = (float)vt->h / (float)gh;
             while ((vt->w >> lv) || (vt->h >> lv)) lv++;
@@ -2613,6 +2631,7 @@ static int pass_begin(void) {
         if (bc_iso_mode() >= 2 && R.slot[slot].pending) slot_wait(&R.slot[slot]);
     }
     cmd_begin();
+    if (rs_render_scale() != rs_scale()) for (int i = 0; i < R.ncol; i++) rs_scene_target(i);      /* [storybook] issue 41 */
     R.pass_rs = 0;
     memset(ca, 0, sizeof ca); memset(&da, 0, sizeof da);
     for (int i = 0; i < R.ncol; i++) {
@@ -2654,7 +2673,7 @@ static int pass_begin(void) {
             else if (D.use_rp) { if (lw < w) w = lw; if (lh < h) h = lh; }
         }
     }
-    if (w && rs_render_scale() != rs_scale()) {      /* [storybook] issue 118: attachments of the two scales in one pass (none known): the area all of them hold, counted */
+    if (w && rs_render_scale() != rs_scale()) {      /* [storybook] issue 118: attachments of the two scales in one pass (none known since rs_scene_target): the area all of them hold, counted */
         int mw = w, mh = h, cls = -1, mixed = 0;
         for (int i = 0; i <= R.ncol; i++) {
             TargetRef *r = i < R.ncol ? &R.col[i] : &R.depth;
@@ -8221,6 +8240,7 @@ static void vkd_shutdown(void) {
     }
     frstat_report();
     if (g_rs_twoscale) printf("nvn_vk_scale: %lld passes had attachments of both scales (the scene's %.3f, the picture's %.3f): each drawn in the area all of them hold, or without the scene's depth\n", (long long)g_rs_twoscale, (double)rs_render_scale(), (double)rs_scale());
+    if (g_rs_scene) printf("nvn_vk_scale: %lld colour targets put at the scene's scale: drawn with its depth (issue 41)\n", (long long)g_rs_scene);
     if (RS_ON && rs_ui_native()) printf("nvn_vk_scale: SB_VK_UI_NATIVE=1: the window's textures are kept at the game's size; passes with such a colour target and a SCALED depth target (drawn without depth): %lld\n", (long long)g_rs_mixed);
     if (RS_ON && g_rs_demoted) printf("nvn_vk_scale: %lld textures kept at the game's size: storage images and the depth levels made from them (g_rs_keep)\n", (long long)g_rs_demoted);      /* [storybook] */
     if (RS_ON && g_rs_fine_draws) printf("nvn_vk_scale: %lld texture reads of the mist's draws given the scaled depth instead of the half-size one kept at the game's size (issue 126; SB_VK_MISTDEPTH=0 off)\n", (long long)g_rs_fine_draws);      /* [storybook] */

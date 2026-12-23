@@ -49,6 +49,7 @@ typedef struct Tex {
     void *vk;                              /* the Vulkan back end's record of this texture (nvn_vk_draw.c: VTex), NULL until first used */
     void *prep;                            /* #45: its ASTC decode on tex_prep's threads (nvn_gl.c), render thread's */
     long long ahead_seen;                  /* session 8 (nvn_vk_draw.c tex_ahead): 1 + the frame the render thread first saw this record; -1 = looked at, not taken */
+    uint8_t rs_scene;                      /* [storybook] issue 41 (nvn_vk_draw.c rs_scene_target): drawn with the scene's depth, so its image keeps the scene's scale */
     int8_t prompt_atlas;                   /* dynamic button prompt atlas id (prompts.h), 0 = normal texture */
     uint64_t prompt_key;                   /* prompts_state_key() at the last upload */
 } Tex;
