@@ -28,7 +28,7 @@ const O = [['a', 'A · Paper medallion', 'The cut-paper scene inside a ring of l
            ['b', 'B · Ink tile (the app icon)', 'A paper cut-out on the slate-blue brush colour'],
            ['c', 'C · Wreath monogram', 'A Cinzel S in a leaf wreath, over a small book']];
 document.querySelector('.opts').innerHTML = O.map(([k, n, d]) => {
-  const src = `../images/${{a:'storybook-icon-medallion',b:'storybook-icon',c:'storybook-icon-monogram'}[k]}.svg`;
+  const src = `../images/${{a:'storybook-icon-medallion',b:'storybook-icon-inktile',c:'storybook-icon-monogram'}[k]}.svg`;
   const row = [64, 48, 32, 24, 16].map(s => `<img src="${src}" width="${s}" height="${s}">`).join('');
   return `<div class="opt"><img class="big" src="${src}"><div class="name">${n}</div><div class="note">${d}</div>
     <div class="sizes light">${row}</div><div class="sizes dark">${row}</div></div>`; }).join('');

@@ -86,8 +86,8 @@ runtime itself.
   build screen). On Windows the top-level `storybook-launcher.exe` waits for `build\storybook-launcher.exe` and ends with it, so those
   launchers see the game running (#143). Settings, Display, Desktop shortcut writes a shortcut that does this
   (`create_shortcut` in `src/platform.cpp`): `<APP_NAME>.lnk` on the Windows desktop, `<APP_ID>.desktop` in the Linux
-  application menu and on the desktop. Its icon (`win32/launcher.ico`, `ui/img/icon.png`) is the wheel's dark layers
-  inside the lettered ring, with the hands, on the indigo ground.
+  application menu and on the desktop. Its icon (`win32/launcher.ico`, `ui/img/icon.png`) is the book Y from the logo
+  on a dark ink tile (`docs/images/README.md`).
 - **Input.** Mouse, keyboard (arrows, Enter, Escape) and controllers (d-pad or stick, A/Cross select, B/Circle back;
   left and right change a setting).
 
