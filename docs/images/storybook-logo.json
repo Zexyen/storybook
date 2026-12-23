@@ -1,0 +1,19 @@
+{
+ "name": "STORYBOOK",
+ "key_index": 4,
+ "key": {
+  "width": 100,
+  "svg": "<path d=\"M47 45C40 30 25 20 4 19V-6C24 -5 40 2 47 17Z\" fill=\"$second\"/><path transform=\"translate(100 0) scale(-1 1)\" d=\"M47 45C40 30 25 20 4 19V-6C24 -5 40 2 47 17Z\" fill=\"$second\"/><path d=\"M0 25C26 25 43 35 50 52C57 35 74 25 100 25V43C79 43 65 51 60 64V100L50 90L40 100V64C35 51 21 43 0 43Z\" fill=\"$main\"/>"
+ },
+ "key_small": {
+  "width": 100,
+  "svg": "<path d=\"M50 40C42 28 26 22 2 22V-6C26 -6 42 0 50 13Z\" fill=\"$second\"/><path transform=\"translate(100 0) scale(-1 1)\" d=\"M50 40C42 28 26 22 2 22V-6C26 -6 42 0 50 13Z\" fill=\"$second\"/><path d=\"M-3 31C26 31 43 38 50 52C57 38 74 31 103 31V53C82 53 68 58 63 68V104H37V68C32 58 18 53 -3 53Z\" fill=\"$main\"/>"
+ },
+ "colors": {
+  "main": "#4fc79a",
+  "second": "#b9cdf0",
+  "tile": "#18243a",
+  "main_light": "#2a8061",
+  "second_light": "#5f86bd"
+ }
+}
