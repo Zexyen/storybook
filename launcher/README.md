@@ -11,8 +11,8 @@ put in a bundle, `build/Storybook.app` (`macos/make_app.sh`); `--play` was run t
 `src/platform.h` holds what a project made from this template sets: `APP_NAME` (the window title, the title screen, the
 shortcut), `APP_ID` (the windows' app id and the desktop entry) and `UPDATE_REPO` (`owner/name` of the GitHub repository
 whose releases the launcher updates itself from; empty, it never looks). The program itself is
-`storybook-launcher` (`LAUNCHER_NAME`, and the target in `CMakeLists.txt`). The wheel, hands and stripe in `ui/img` and the
-icon are Storybook's art, kept as the look; the wheel's rings spell that name in runes.
+`storybook-launcher` (`LAUNCHER_NAME`, and the target in `CMakeLists.txt`). The logo and icon in `ui/img` and
+`win32/launcher.ico` are Storybook's own art.
 
 ## Build
 
@@ -93,5 +93,5 @@ runtime itself.
   left and right change a setting).
 
 Fonts in `ui/fonts` (Marcellus, Source Sans 3) are under the SIL Open Font License (the `OFL-*.txt` files next to
-them). The pictures in `ui/img` (the clockwork wheel, its hands, the runic stripe) are the project's own, made
-from the design page in the project files; `src/ui_render.cpp` says how they are stored.
+them). The logo and icon in `ui/img` are the project's own, exported from `docs/images`; the page, brush strokes and
+forest are drawn by `src/ui_render.cpp`, after `docs/mockup/launcher-picturebook.html`.
