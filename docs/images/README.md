@@ -17,7 +17,7 @@ Colours: paper `#eeebe3`, ink `#46586e`, brush slate blue `#4f6a8a`, forest `#5f
 | `storybook-logo.svg` / `.png` | **The logo**: STORYBOOK in drawn capitals, with the Y as an open book whose spine runs down into a bookmark ribbon. For light backgrounds. The PNG is 1800 px wide |
 | `storybook-logo-dark.svg` | The same for dark backgrounds (the README uses it in dark mode) |
 | `storybook-logo-white.svg`, `storybook-logo-black.svg` | One-colour versions, for busy backgrounds, badges and printing |
-| `storybook-mark.svg` | The book Y on its own, with no tile, in the dark-background colours |
+| `storybook-mark.svg`, `storybook-mark-light.svg` | The app icon's book Y on its own, with no tile and a transparent background, for dark and for light backgrounds |
 | `storybook-logo.json` | The source of the logo: the drawing of the Y and the colours, in the key letter kit's project format |
 | `storybook-logo-picturebook.svg` / `.png`, `storybook-logo-picturebook-dark.svg` | The previous logo: a Cinzel wordmark under a cut-paper book with pines and a moon. Kept for reference |
 | `storybook-logo-classic.svg` / `.png`, `storybook-icon-classic.svg` / `.png` | The first round: the glowing medallion and wordmark on a night forest. Kept for reference |
