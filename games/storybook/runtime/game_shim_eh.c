@@ -408,6 +408,17 @@ void h_ground_snap(Ctx *c) {
     c->v[6].f[0] = s6;
 }
 
+/* Patched at 0x71007d588c (replacing: mov w8, #0x34000000) in BehaviorWaterArea's update (f_71007d56a0), just before
+ * it stores the new water height s1 on its way to the target s0. The speed (+5100) brakes at 1.5 m/s^2 to a floor of
+ * 1e-5 m/s, and depending on the step length it gets there slightly off the target. A step at the floor speed is
+ * smaller than a float can add to a height like -91, so the move never ends, and the area drops every later level
+ * request while it is moving. Chalkroot Hollow's lake (-87 -> -91.35 -> -95) ends its first move at the 30 fps step but
+ * not at 60 fps. At the floor speed the move is over: land on the target, and the game's own check ends it. */
+void h_water_level(Ctx *c) {
+    c->x[8] = 0x34000000ULL;
+    if (!stock30_on() && sb_rdf32(c->x[20] + 5100ULL) <= 1e-5f) c->v[1] = c->v[0];
+}
+
 /* Synthetic BL hook at six sites across the event timeline player (f_7101411500 and helpers
  * f_7101418bf8, f_7101421220, f_71014219d4, f_7101422044, f_7101422114). Each checks
  * `(state_flags & 0x50000000) == 0x50000000` via `bics wzr, w_mask, w_sf` (w_mask = 0x50000000)
