@@ -420,6 +420,15 @@
       "defaults": { "hdr_gamma": "2.2" }
     },
     {
+      "id": "color_depth", "label": "Color depth", "group": "Graphics",
+      "help": "16-bit keeps fine color steps in fog, glows and dark skies. Costs some GPU time.",
+      "choices": [
+        { "label": "8-bit (Game)", "set": { "color_depth": "8" } },
+        { "label": "16-bit", "set": { "color_depth": "16" } }
+      ],
+      "defaults": { "color_depth": "8" }
+    },
+    {
       "id": "upscaler", "label": "Upscaling", "group": "Upscaling",
       "help": "FSR 3 works on any card. DLSS (NVIDIA RTX), FSR 4 (AMD, Windows) and XeSS (Windows) need their files: tick them when you prepare the game.",
       "choices": [

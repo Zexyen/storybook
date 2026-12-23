@@ -204,6 +204,8 @@ int main(int argc, char **argv) {
     assert(gfx_option_set("hdr_paper_white", "250") && gfx_options()->hdr_paper_white == 250.0f);
     assert(gfx_option_set("hdr_peak", "1500") && gfx_options()->hdr_peak == 1500.0f);
     assert(gfx_option_set("hdr_gamma", "srgb") && gfx_options()->hdr_srgb == 1);
+    char cd[8];
+    assert(gfx_option_set("color_depth", "16") && gfx_options()->color_depth16 == 0 && gfx_ini_get("color_depth", cd, sizeof cd) && !strcmp(cd, "16"));      /* a restart option: the running game keeps its own */
     assert(gfx_option_set("hdr_format", "hdr10") && gfx_options()->hdr_scrgb == 0);
     assert(gfx_option_set("hdr_gamma", "2.2") && gfx_options()->hdr_srgb == 0);
     spit(ini, "window = windowed\nwidth = 1280\nheight = 720\nvsync = auto\nresolution_scale = 1.6\nanisotropic_filtering = 8\n");      /* LF file */

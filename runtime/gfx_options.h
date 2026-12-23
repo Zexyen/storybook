@@ -30,6 +30,7 @@ typedef struct {
                              * mip maps (nvn_vk_draw.c sampler_get); env SB_TEXTURE_LOD_BIAS wins */
     int model_lod_high;     /* [storybook] model_lod = game (0) | highest (1); game_shim_eh.c h_model_lod through SB_MODEL_LOD */
     int no_film_grain;      /* [storybook] film_grain = on (the game's own) | off; nvn_vk_m4.c stage_fx */
+    int color_depth16;      /* [storybook] color_depth = 8 (default) | 16: the game's screen targets in 16 bits a colour, at the next start; nvn_vk_draw.c rt16_on (env SB_COLOR_DEPTH wins) */
     float aspect_ratio;     /* [storybook] aspect_ratio = 16:9 (0: the game's own) | auto (-1: the monitor's shape, gfx_aspect_window) | <w>:<h>: the shape of the game's screen, at the next start; handed on as
                              * RECOMPS_ASPECT (game_shim_eh.c, r2_imports.c, nvn_vk_draw.c rs_xstretch/rs_ystretch), which wins when set */
     int hud_centre;         /* [storybook] hud_area = screen (0: at non-16:9 aspects the HUD's corners go to the screen's edges) | 16:9 (1: kept in the middle);
