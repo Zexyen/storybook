@@ -11,9 +11,9 @@
 
 # Storybook
 
-An unofficial static recompilation of **Bayonetta Origins: Cereza and the Lost Demon** (Nintendo Switch, Title ID `0100CF5010FEC000`, `nnSdk 13.3.2`) for PC, built on the [Affogato](https://github.com/Zexyen/Affogato) recompilation template. It builds the game on your PC from your own legally dumped copy.
+An unofficial static recompilation of **Bayonetta Origins: Cereza and the Lost Demon** (Nintendo Switch, Title ID `0100CF5010FEC000`, `nnSdk 13.3.2`) for PC, built on [Affogato](https://github.com/Zexyen/Affogato), the runtime, build tool and launcher it shares with other recompilations. It builds the game on your PC from your own legally dumped copy.
 
-**No copyrighted game code, game assets, Nintendo SDK code, firmware or keys are included in this repository.** Everything derived from your own copy of the game is generated locally into `dump/`, `targets/`, `build/`, `cache/` and `runtime/gen/`, which git ignores.
+**No copyrighted game code, game assets, Nintendo SDK code, firmware or keys are included in this repository.** Everything derived from your own copy of the game is generated locally into `dump/`, `targets/`, `build/`, `cache/` and `affogato/runtime/gen/`, which git ignores.
 
 ## Supported version
 
@@ -26,10 +26,14 @@ An unofficial static recompilation of **Bayonetta Origins: Cereza and the Lost D
 - Rust (`cargo`), `clang`, `lld`
 - SDL3, Vulkan headers, `glslang`, FFmpeg, OpenGL development libraries
 
-### 1. Build `sbbuild`
+### 1. Get the source and build `agbuild`
+
+Affogato is a git submodule, so clone with it (in a clone made without it: `git submodule update --init`):
 
 ```bash
-cargo build --release --manifest-path tools/sbbuild/Cargo.toml
+git clone --recurse-submodules https://github.com/Zexyen/storybook
+cd storybook
+cargo build --release --manifest-path affogato/tools/agbuild/Cargo.toml
 ```
 
 ### 2. Run setup
@@ -38,13 +42,13 @@ Pass your own `.nup` directly (an unencrypted package that can hold the game wit
 
 ```bash
 # Directly from a .nup (no keys)
-tools/sbbuild/target/release/sbbuild setup --dump "/path/to/Bayonetta Origins Cereza and the Lost Demon.nup"
+affogato/tools/agbuild/target/release/agbuild setup --dump "/path/to/Bayonetta Origins Cereza and the Lost Demon.nup"
 
 # Directly from an XCI/NSP + prod.keys
-tools/sbbuild/target/release/sbbuild setup --dump "/path/to/Bayonetta Origins Cereza and the Lost Demon.xci" --keys /path/to/prod.keys
+affogato/tools/agbuild/target/release/agbuild setup --dump "/path/to/Bayonetta Origins Cereza and the Lost Demon.xci" --keys /path/to/prod.keys
 
 # Or from an extracted dump folder
-tools/sbbuild/target/release/sbbuild setup --dump dump
+affogato/tools/agbuild/target/release/agbuild setup --dump dump
 ```
 
 ### 3. Run the game
@@ -62,7 +66,7 @@ Experimental FSR 3.1 (Native AA and Quality to Ultra Performance), and experimen
 
 Storybook ships [`recomplauncher.json`](recomplauncher.json) in every release for [RecompLauncher](https://recomplauncher.com):
 pick your `.nup` (no keys), your NSP/XCI file (with your `prod.keys`) or your extracted dump folder there and it builds the game with no window
-(`storybook-launcher --prepare`, with `sbbuild setup`'s arguments), shows the display, graphics, upscaling and controller settings
+(`storybook-launcher --prepare`, with `agbuild setup`'s arguments), shows the display, graphics, upscaling and controller settings
 on the game's page, and starts the game with `storybook-launcher --play`.
 
 Started by RecompLauncher (`RECOMPLAUNCHER=1`), the launcher does not look for updates, as RecompLauncher installs them,
@@ -77,11 +81,13 @@ when it installs it.
 
 | Folder | What |
 |---|---|
-| `games/storybook/` | Game-specific configuration: dump verification (`sbbuild/mod.rs`), SDK lift roots (`lifter/`), and runtime hooks (`runtime/`) |
-| `tools/sbbuild/` | Rust build tool: Switch XCI/NSP extraction, dump verification, NSO-to-ELF conversion, AArch64-to-C lifter, compiler and linker |
-| `runtime/` | Host system layer (`nn::*` services, NVN on Vulkan / OpenGL, audio, input, PC settings panel) |
-| `launcher/` | Desktop launcher (C++17, SDL3, RmlUi) |
-| `tests/`, `tools/lifter-check/` | Shared runtime and lifter regression tests |
+| `games/storybook/` | What is true of this game only: its names and settings (`runtime/project.h`), dump verification and patches (`agbuild/mod.rs`), SDK lift roots (`lifter/`), runtime hooks (`runtime/`) and the launcher's screens and icon (`launcher/`) |
+| `affogato/` | [Affogato](https://github.com/Zexyen/Affogato) at a released version: the build tool (`tools/agbuild`), the host system layer (`runtime/`: `nn::*` services, NVN on Vulkan / OpenGL, audio, input, PC settings panel) and the desktop launcher (`launcher/`) |
+| `config/` | The settings files, written by the game |
+| `tests/` | Tests of the game's own hooks; Affogato tests the shared code |
+
+A fix to the shared code goes to Affogato first and comes here with its next version: check that version out in `affogato/`,
+set the same one in `.github/workflows/release.yml`, and commit both.
 
 ## Licence and credits
 
@@ -89,4 +95,4 @@ GPL-3.0. Built on [Affogato](https://github.com/Zexyen/Affogato), whose lifter a
 
 The logo lettering was drawn for this project, so it needs no font. The launcher uses
 [Marcellus](https://fonts.google.com/specimen/Marcellus) and [Source Sans 3](https://fonts.google.com/specimen/Source+Sans+3)
-(SIL Open Font License 1.1, `launcher/ui/fonts/`).
+(SIL Open Font License 1.1, `games/storybook/launcher/ui/fonts/` and `affogato/launcher/ui/fonts/`).

@@ -1,5 +1,5 @@
 /* `storybook-game <main.elf> --pkz-dump <out folder | -> [filter...]`: every entry of the RomFS .pkz archives
- * (%SB_ROMFS%, else ../romfs) written to <out folder>/<entry name>,
+ * (%AG_ROMFS%, else ../romfs) written to <out folder>/<entry name>,
  * Kraken entries decompressed by the game's own Oodle decoder (lifted main), stored ones copied. "-" decodes and checks
  * without writing. A filter keeps entries whose archive file name or entry name contains it. No window, no game loop:
  * only the image, its relocations and the import handlers (the decoder calls memcpy / memset through them).
@@ -11,7 +11,7 @@
  *                comp, compAvail; on the stack fuzzSafe 0, checkCRC 0, verbosity 0, threadPhase 3) -> bool; one quantum
  *                (<= 256 KB) a call, called until the whole entry is out
  *   0x710014da20 OodleLZDecoder_Destroy(dec)  (frees only memory it allocated itself)
- * SB_PKZ_JOBS = threads (default 8). `flat`: entries are written by their base name (the shader store, nvn_vk_store.c). */
+ * AG_PKZ_JOBS = threads (default 8). `flat`: entries are written by their base name (the shader store, nvn_vk_store.c). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -176,7 +176,7 @@ int pkz_dump(const char *out, char **filters, int nfilters, int flat) {
         printf("pkz-dump: main's Oodle decoder is not at the expected address (another build of the game?)\n");
         return 1;
     }
-    const char *env = getenv("SB_ROMFS");
+    const char *env = getenv("AG_ROMFS");
     snprintf(g_romfs, sizeof g_romfs, "%s", env && env[0] ? env : "../romfs");
     snprintf(g_out, sizeof g_out, "%s", out);
     if (strcmp(out, "-")) CreateDirectoryA(out, NULL);
@@ -189,12 +189,12 @@ int pkz_dump(const char *out, char **filters, int nfilters, int flat) {
         do { g_arcs = realloc(g_arcs, sizeof *g_arcs * (narcs + 1)); g_arcs[narcs++] = strdup(fd.cFileName); } while (FindNextFileA(h, &fd));
         FindClose(h);
     }
-    if (!narcs) { printf("pkz-dump: no .pkz archives in %s (set SB_ROMFS)\n", g_romfs); return 1; }
+    if (!narcs) { printf("pkz-dump: no .pkz archives in %s (set AG_ROMFS)\n", g_romfs); return 1; }
     for (int a = 0; a < narcs; a++) if (read_archive(a, filters, nfilters)) g_fail++;
     qsort(g_ent, (size_t)g_count, sizeof *g_ent, by_size);
     long nk = 0;
     for (int i = 0; i < g_count; i++) nk += g_ent[i].kraken;
-    const char *j = getenv("SB_PKZ_JOBS");
+    const char *j = getenv("AG_PKZ_JOBS");
     int jobs = j && atoi(j) > 0 ? atoi(j) : 8;
     printf("pkz-dump: %d archives, %d entries (%ld Kraken, %ld stored) -> %s, %d threads\n", narcs, g_count, nk, g_count - nk,
            strcmp(out, "-") ? out : "(decode only)", jobs);
@@ -208,4 +208,10 @@ int pkz_dump(const char *out, char **filters, int nfilters, int flat) {
     double s = (double)(t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
     printf("pkz-dump: %ld of %d entries ok, %ld failed; %.0f MB out in %.1f s (%.0f MB/s)\n", g_ok, g_count, g_fail, g_bytes / 1e6, s, g_bytes / 1e6 / (s > 0 ? s : 1));
     return g_fail != 0;
+}
+
+int storybook_command(int argc, char **argv) {
+    if (argc > 3 && !strcmp(argv[2], "--pkz-dump")) return pkz_dump(argv[3], argv + 4, argc - 4, 0);
+    printf("%s: the command is --pkz-dump <out folder | -> [filter...]\n", argv[2]);
+    return 2;
 }

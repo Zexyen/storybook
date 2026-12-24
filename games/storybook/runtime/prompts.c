@@ -31,8 +31,8 @@
  * texture hashes and are left untouched.
  *
  * Optional debug/test environment variables:
- *   SB_PROMPTS=switch|playstation|xbox|keyboard   override controllers.ini button_prompts
- *   SB_PROMPTS_LOG=1                              log atlas detection and live prompt switches */
+ *   AG_PROMPTS=switch|playstation|xbox|keyboard   override controllers.ini button_prompts
+ *   AG_PROMPTS_LOG=1                              log atlas detection and live prompt switches */
 
 #include <ctype.h>
 #include <math.h>
@@ -902,7 +902,7 @@ static int eq_ci(const char *a, const char *b) {
 }
 
 static int parse_env_family(void) {
-    const char *e = getenv("SB_PROMPTS");
+    const char *e = getenv("AG_PROMPTS");
     if (!e || !e[0]) return 0;
     if (eq_ci(e, "switch")) return 1;
     if (eq_ci(e, "playstation") || eq_ci(e, "ps") || eq_ci(e, "ps4") || eq_ci(e, "ps5")) return 2;
@@ -942,7 +942,7 @@ int prompts_identify(int nvn_format, int w, int h, int levels, int layers, size_
     } else if (nvn_format == FMT_ASTC4 && w == 2048 && h == 2048 && data_size == 4194304) {
         if (fnv1a64(swizzled, data_size) == HASH_HUD_MAIN) { id = ATLAS_HUD_MAIN; tag = "hud_main (2048x2048 ASTC4)"; }
     }
-    if (id && getenv("SB_PROMPTS_LOG"))
+    if (id && getenv("AG_PROMPTS_LOG"))
         printf("prompts: identified %s (family=%s)\n", tag, family_name(active_family()));
     return id;
 }
