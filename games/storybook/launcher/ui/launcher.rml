@@ -1,0 +1,329 @@
+<rml>
+<head>
+	<title>Storybook</title>
+	<link type="text/rcss" href="launcher.rcss"/>
+</head>
+<body data-model="ag">
+
+<!-- ======================================================================= title menu -->
+<div class="screen title" data-if="screen == 'title'" data-class-leaving="leaving">
+	<img class="frame" src="gen:pb_frame?v=0"/>
+	<img class="logo" src="img/logo.png"/>
+	<div class="list title-list">
+		<div data-for="m, i : menu" class="item autofocus" data-attr-menu-idx="i" data-class-dim="m.dim" data-style-animation="leaving ? '0.2s cubic-in fade-out' : (0.28 + 0.05 * i) + 's cubic-out page-in'" data-event-click="menu(i)">
+			<div class="brush"></div>
+			<div class="ring"><span class="badge">{{ prompts == 4 ? '›' : prompts == 2 ? '×' : 'A' }}</span></div>
+			<span class="lbl">{{ m.action != 'setup' ? m.label : built ? 'Your Dump' : 'Set Up' }}</span>
+			<span class="tag" data-if="m.action == 'play'">{{ stale ? 'REBUILD' : building ? 'BUILDING' : status_bad ? 'STOPPED' : 'READY' }}</span>
+			<span class="tag" data-if="m.action == 'setup' &amp;&amp; !built">FIRST RUN</span>
+			<span class="tag" data-if="m.action == 'mods' &amp;&amp; mods_on > 0">{{ mods_on }} ON</span>
+			<span class="tag" data-if="m.action == 'update'">NEW</span>
+		</div>
+	</div>
+	<div class="panel title-panel">
+		<div class="page" data-if="menu_focus == 'play'">
+			<div class="kick">CHAPTER ONE</div>
+			<h2>Play</h2>
+			<p data-if="!status_bad">Open the book where you left off. The game starts from the native copy built from your own dump.</p>
+			<p class="bad" data-if="status_bad">{{ status_line }}</p>
+			<div class="info-rows">
+				<div class="info-row" data-class-lit="!stale &amp;&amp; !status_bad">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Your game</span><span class="v">{{ stale ? 'REBUILD' : building ? 'BUILDING' : status_bad ? 'STOPPED' : 'READY' }}</span>
+				</div>
+				<div class="info-row" data-class-lit="mods_on > 0">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Mods</span><span class="v">{{ mods_on > 0 ? mods_on + ' ON' : 'NONE' }}</span>
+				</div>
+				<div class="info-row" data-class-lit="when_built != ''">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Built</span><span class="v">{{ when_built }}</span>
+				</div>
+			</div>
+		</div>
+		<div class="page" data-if="menu_focus == 'setup'">
+			<div class="kick">{{ built ? 'YOUR COPY' : 'FIRST CHAPTER' }}</div>
+			<h2>{{ built ? 'Your Dump' : 'Set Up' }}</h2>
+			<p>Point {{ app_name }} at your own Bayonetta Origins dump: its .nup (no keys needed), a folder with exefs and romfs, or its .xci / .nsp with your console's prod.keys.</p>
+			<div class="info-rows">
+				<div class="info-row" data-class-lit="built">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Game copy</span><span class="v">{{ built ? 'BUILT' : 'NOT BUILT' }}</span>
+				</div>
+				<div class="info-row" data-class-lit="dump != ''">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Dump</span><span class="v">{{ dump == '' ? 'NOT CHOSEN' : 'SET' }}</span>
+				</div>
+			</div>
+		</div>
+		<div class="page" data-if="menu_focus == 'mods'">
+			<div class="kick">CHAPTER TWO</div>
+			<h2>Mods</h2>
+			<p>Enable or disable code patches (.pchtxt, .ips) and RomFS data packs stored in your mods folder.</p>
+			<div class="info-rows">
+				<div class="info-row" data-class-lit="mods_on > 0">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Active mods</span><span class="v">{{ mods_on > 0 ? mods_on + ' ON' : 'NONE' }}</span>
+				</div>
+			</div>
+		</div>
+		<div class="page" data-if="menu_focus == 'settings'">
+			<div class="kick">CHAPTER THREE</div>
+			<h2>Settings</h2>
+			<p>Adjust display, resolution scale, HDR, prompts and controls. Changes save immediately to graphics.ini and controllers.ini.</p>
+			<div class="info-rows">
+				<div class="info-row" data-class-lit="true">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Input</span><span class="v">{{ prompts == 4 ? 'KEYBOARD &amp; MOUSE' : 'CONTROLLER' }}</span>
+				</div>
+				<div class="info-row" data-class-lit="true">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">In-game menu</span><span class="v">F1 / START + SELECT</span>
+				</div>
+			</div>
+		</div>
+		<div class="page" data-if="menu_focus == 'build'">
+			<div class="kick">CHAPTER FOUR</div>
+			<h2>Rebuild</h2>
+			<p>Re-run the recompilation steps on your dump. Only changed files are compiled again.</p>
+			<div class="info-rows">
+				<div class="info-row" data-class-lit="built">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Status</span><span class="v">{{ building ? 'BUILDING' : built ? 'READY' : 'NOT BUILT' }}</span>
+				</div>
+			</div>
+		</div>
+		<div class="page" data-if="menu_focus == 'update'">
+			<div class="kick">NEW EDITION</div>
+			<h2>Update</h2>
+			<p>{{ status_line }}</p>
+			<div class="info-rows">
+				<div class="info-row" data-class-lit="true">
+					<img class="sring" src="gen:pb_ring?s=empty"/><span class="k">Available</span><span class="v">{{ update_tag }}</span>
+				</div>
+			</div>
+		</div>
+		<div class="page" data-if="menu_focus == 'quit'">
+			<div class="kick">CLOSE THE BOOK</div>
+			<h2>Quit</h2>
+			<p>Close {{ app_name }} and return to the desktop.</p>
+		</div>
+	</div>
+	<div class="folio">{{ app_name }} {{ version }} · unofficial · built from your own copy</div>
+	<div class="hints">
+		<div class="hint" key="ok"><img class="gl" data-attr-src="glyph_ok + '&amp;c=46586e'"/><span>Confirm</span></div>
+		<div class="hint"><img class="gl" data-attr-src="glyph_back + '&amp;c=46586e'"/><span>Back</span></div>
+	</div>
+</div>
+
+<!-- ======================================================================= your dump (setup) -->
+<div class="screen setup" data-if="screen == 'setup'" data-class-leaving="leaving">
+	<img class="frame" src="gen:pb_frame?v=1"/>
+	<div class="head">
+		<div class="crumb" data-event-click="go('title')">{{ app_name }}</div>
+		<h1>Your Dump</h1>
+		<p>Where the story is read from.</p>
+	</div>
+	<div class="list setup-list">
+		<div class="item autofocus" data-event-click="browse('folder')">
+			<div class="brush"></div>
+			<div class="ring"><span class="badge">{{ prompts == 4 ? '›' : prompts == 2 ? '×' : 'A' }}</span></div>
+			<span class="lbl">Dump folder</span>
+			<span class="tag" data-if="dump != '' &amp;&amp; !is_package">SET</span>
+		</div>
+		<div class="item" data-event-click="browse('game')">
+			<div class="brush"></div>
+			<div class="ring"><span class="badge">{{ prompts == 4 ? '›' : prompts == 2 ? '×' : 'A' }}</span></div>
+			<span class="lbl">Game file (.nup / .xci / .nsp)</span>
+			<span class="tag" data-if="is_package">SET</span>
+		</div>
+		<div class="item" data-event-click="toggle_move()">
+			<div class="brush"></div>
+			<div class="ring"><span class="badge">{{ prompts == 4 ? '›' : prompts == 2 ? '×' : 'A' }}</span></div>
+			<span class="lbl">Copy or move</span>
+			<span class="tag">{{ move_dump ? 'MOVE' : 'COPY' }}</span>
+		</div>
+		<div class="item" data-event-click="check_dump()">
+			<div class="brush"></div>
+			<div class="ring"><span class="badge">{{ prompts == 4 ? '›' : prompts == 2 ? '×' : 'A' }}</span></div>
+			<span class="lbl">{{ checking ? 'Checking…' : 'Check the dump' }}</span>
+			<span class="tag" data-if="verified">OK</span>
+		</div>
+		<div class="item" data-class-dim="!verified" data-event-click="start_build()">
+			<div class="brush"></div>
+			<div class="ring"><span class="badge">{{ prompts == 4 ? '›' : prompts == 2 ? '×' : 'A' }}</span></div>
+			<span class="lbl">Begin the build</span>
+		</div>
+	</div>
+	<div class="panel setup-panel">
+		<p>Point Storybook at <em>your own dump</em> of the game: its <em>.nup</em> (no keys needed), a folder with <em>exefs</em> and <em>romfs</em>, or its <em>.xci</em> or <em>.nsp</em> with your console's keys. Nothing is downloaded or sent anywhere.</p>
+		<div class="field-l">{{ is_package ? 'GAME FILE (.NUP / .XCI / .NSP)' : 'DUMP FOLDER OR FILE' }}</div>
+		<div class="field">
+			<input type="text" class="text" data-value="dump"/>
+			<div class="btn sec" data-event-click="browse('folder')"><div class="bbrush"></div><span>Browse</span></div>
+		</div>
+		<div class="field-l" data-if="is_package &amp;&amp; !is_nup">CONSOLE KEYS (PROD.KEYS)</div>
+		<div class="field" data-if="is_package &amp;&amp; !is_nup">
+			<input type="text" class="text" data-value="keys_file"/>
+			<div class="btn sec" data-event-click="browse('keys')"><div class="bbrush"></div><span>Keys</span></div>
+		</div>
+		<div class="field-l" data-if="is_package">UPDATE (OPTIONAL)</div>
+		<div class="field" data-if="is_package">
+			<input type="text" class="text" data-value="update_file"/>
+			<div class="btn sec" data-event-click="browse('update')"><div class="bbrush"></div><span>Browse</span></div>
+		</div>
+		<div class="mod-opt" data-if="dump_modified || accept_modified">
+			<div class="switch" data-class-on="accept_modified" data-event-click="toggle_accept_modified()"><div class="knob"></div></div>
+			<div class="what">
+				<div class="name">Use a modified dump</div>
+				<div class="note">Some files differ from the supported version. Unsupported.</div>
+			</div>
+		</div>
+		<div class="setup-note" data-if="checks.size == 0">{{ move_dump ? 'Move mode: romfs moves into the game folder; nothing is stored twice.' : 'Copy mode: your original dump stays untouched on disk.' }}</div>
+		<div class="info-rows check-rows" data-if="checks.size > 0">
+			<div data-for="c : checks" class="info-row" data-class-lit="c.state == 'done' || c.state == 'run'" data-class-run="c.state == 'run'" data-class-fail="c.state == 'fail'">
+				<img class="sring" data-attr-src="'gen:pb_ring?s=' + (c.state == 'done' ? 'done' : c.state == 'run' ? 'run' : c.state == 'fail' ? 'fail' : 'empty')"/>
+				<span class="k">{{ c.text }}</span>
+				<span class="v">{{ c.right }}</span>
+			</div>
+		</div>
+	</div>
+	<div class="folio">About 15 minutes on 16 threads · close the window any time; it resumes</div>
+	<div class="hints">
+		<div class="hint" key="ok"><img class="gl" data-attr-src="glyph_ok + '&amp;c=46586e'"/><span>Confirm</span></div>
+		<div class="hint" key="back"><img class="gl" data-attr-src="glyph_back + '&amp;c=46586e'"/><span>Back</span></div>
+	</div>
+</div>
+
+<!-- ======================================================================= building -->
+<div class="screen build" data-if="screen == 'build'" data-class-leaving="leaving">
+	<img class="frame" src="gen:pb_frame?v=2"/>
+	<div class="head">
+		<div class="crumb" data-event-click="go('title')">{{ app_name }}</div>
+		<h1>Building</h1>
+		<p>Your copy is being drawn, page by page.</p>
+	</div>
+	<div class="list build-list">
+		<div data-for="s, i : steps" class="item step" data-class-on="s.state == 'run'" data-class-done="s.state == 'done'" data-class-dim="s.state == 'wait'" data-class-fail="s.state == 'fail'">
+			<div class="brush"></div>
+			<div class="ring" data-if="s.state == 'run'"><span class="badge">{{ i + 1 }}</span></div>
+			<img class="sring" data-if="s.state != 'run'" data-attr-src="'gen:pb_ring?s=' + (s.state == 'done' ? 'done' : s.state == 'fail' ? 'fail' : 'empty')"/>
+			<span class="lbl">{{ s.name }}</span>
+			<span class="tag" data-if="s.right != ''">{{ s.right | to_upper }}</span>
+		</div>
+	</div>
+	<div class="actions build-actions">
+		<div class="btn sec autofocus" data-if="building" data-event-click="stop_build()"><div class="bbrush"></div><span>Stop</span></div>
+		<div class="btn go autofocus" data-if="(!building || converting) &amp;&amp; built &amp;&amp; !stale" data-event-click="play()"><div class="bbrush"></div><span>Play</span></div>
+		<div class="btn sec autofocus" data-if="!building" data-event-click="start_build()"><div class="bbrush"></div><span>{{ built ? 'Rebuild' : 'Build' }}</span></div>
+		<div class="btn sec" data-event-click="toggle_log()"><div class="bbrush"></div><span>{{ show_log ? 'Hide Log' : 'Show Log' }}</span></div>
+	</div>
+	<img class="drawing" data-attr-src="'gen:pb_forest?p=' + percent"/>
+	<div class="build-readout">
+		<div class="pct-line"><span class="pct">{{ percent }}%</span><span class="phase">{{ phase | to_upper }}</span></div>
+		<p class="build-desc">{{ build_line }}</p>
+	</div>
+	<div class="logbox" data-if="show_log || build_error != ''">
+		<div class="error" data-if="build_error != ''">{{ build_error }}</div>
+		<div data-if="show_log"><div data-for="l : log">{{ l }}</div></div>
+	</div>
+	<div class="folio">{{ app_name }} {{ version }} · {{ building ? phase : build_aside }}</div>
+	<div class="hints">
+		<div class="hint" key="ok"><img class="gl" data-attr-src="glyph_ok + '&amp;c=46586e'"/><span>Confirm</span></div>
+		<div class="hint" key="back"><img class="gl" data-attr-src="glyph_back + '&amp;c=46586e'"/><span>Back</span></div>
+	</div>
+</div>
+
+<!-- ======================================================================= mods -->
+<div class="screen mods" data-if="screen == 'mods'" data-class-leaving="leaving">
+	<img class="frame" src="gen:pb_frame?v=1"/>
+	<div class="head">
+		<div class="crumb" data-event-click="go('title')">{{ app_name }}</div>
+		<h1>Mods</h1>
+		<p>Chapters added by hand.</p>
+	</div>
+	<div class="left-copy">
+		<p>Each mod sits in its own folder in the mods folder: code patches (<em>.pchtxt</em>, <em>.ips</em>) or a <em>romfs</em> folder. Turn them on or off here.</p>
+		<p>Data mods apply at the next start. Code mods rebuild from the mods step.</p>
+		<div class="actions-col">
+			<div class="btn go" id="mods_apply" data-if="mods_rebuild" data-event-click="start_build()"><div class="bbrush"></div><span>Apply and rebuild</span></div>
+			<div class="btn sec" id="mods_open" data-class-autofocus="mods.size == 0" data-event-click="open_mods()"><div class="bbrush"></div><span>Open mods folder</span></div>
+		</div>
+	</div>
+	<div class="panel mods-panel">
+		<div class="kick">{{ mods_summary }}</div>
+		<div class="mods-rows">
+			<div data-for="m, i : mods" class="mod-row">
+				<div class="switch autofocus" data-attr-id="'mod' + i" data-class-on="m.on" data-event-click="toggle_mod(i)"><div class="knob"></div></div>
+				<div class="what"><div class="name">{{ m.name }}</div><div class="note">{{ m.note }}</div></div>
+				<div class="mod-tag">{{ m.kind }}</div>
+			</div>
+		</div>
+		<div class="empty" data-if="mods.size == 0">Mods you add will be listed here.</div>
+		<div class="error" data-if="mods_error != ''">{{ mods_error }}</div>
+	</div>
+	<div class="folio">{{ app_name }} {{ version }} · unofficial · built from your own copy</div>
+	<div class="hints">
+		<div class="hint" key="ok"><img class="gl" data-attr-src="glyph_ok + '&amp;c=46586e'"/><span>Turn on or off</span></div>
+		<div class="hint" key="back"><img class="gl" data-attr-src="glyph_back + '&amp;c=46586e'"/><span>Back</span></div>
+	</div>
+</div>
+
+<!-- ======================================================================= settings -->
+<div class="screen settings" data-if="screen == 'settings'" data-class-leaving="leaving">
+	<img class="frame" src="gen:pb_frame?v=1"/>
+	<div class="head">
+		<div class="crumb" data-event-click="go('title')">{{ app_name }}</div>
+		<h1>Settings</h1>
+		<p>How the book is read.</p>
+	</div>
+	<div class="tab-note">
+		<p data-if="tab == 0">The window, the display, vertical sync, and frame rate.</p>
+		<p data-if="tab == 1">Internal resolution scale, HDR tone mapping, and picture aspect.</p>
+		<p data-if="tab == 2">Upscalers: FSR 3 on any card, DLSS on NVIDIA RTX, FSR 4 on AMD and XeSS on Windows with their vendors' files. All experimental.</p>
+		<p data-if="tab == 3">Button prompts, input devices, and mouse right stick. Full keyboard &amp; controller button remapping is in PC Settings.</p>
+		<p data-if="tab == 4">Language, sound, the performance overlay, launcher sounds, and a shortcut to the game.</p>
+		<p class="small">Press <em>F1</em> or <em>Start + Select</em> in-game to open PC Settings at any time.</p>
+		<p class="small" data-if="tab == 1 &amp;&amp; tex_note != ''">{{ tex_note }}</p>
+		<p class="small" data-if="tab == 2 &amp;&amp; vendor_why != ''">{{ vendor_why }}</p>
+		<p class="small" data-if="tab == 2 &amp;&amp; (get_dlss || get_fsr4 || get_xess)"><span data-if="get_dlss">Get DLSS accepts the NVIDIA RTX SDKs license (github.com/NVIDIA/DLSS) and downloads NVIDIA's files. </span><span data-if="get_fsr4">Get FSR 4 accepts the AMD FSR SDK license (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and downloads AMD's files. </span><span data-if="get_xess">Get XeSS accepts the Intel Simplified Software License (github.com/intel/xess) and downloads Intel's file. </span>They stay in this folder: never share it with them.</p>
+	</div>
+	<div class="settings-col">
+		<!-- mousedown, not click: RmlUi sends a click to the nearest focusable ancestor, and the tabs are focus: none -->
+		<div class="tabs">
+			<img class="gl" key="q" data-attr-src="glyph_tab_l + '&amp;c=46586e'"/>
+			<div class="tab" data-class-on="tab == 0" data-event-mousedown="tab(0)">Display</div>
+			<div class="tab" data-class-on="tab == 1" data-event-mousedown="tab(1)">Graphics</div>
+			<div class="tab" data-class-on="tab == 2" data-event-mousedown="tab(2)">Upscaling</div>
+			<div class="tab" data-class-on="tab == 3" data-event-mousedown="tab(3)">Controls</div>
+			<div class="tab" data-class-on="tab == 4" data-event-mousedown="tab(4)">General</div>
+			<img class="gl" key="e" data-attr-src="glyph_tab_r + '&amp;c=46586e'"/>
+		</div>
+		<div class="settings-rows">
+		<div data-for="s, i : settings" class="srow setting autofocus" data-class-off="s.off" data-attr-index="s.index" data-style-nav-up="i == 0 ? 'none' : 'vertical'" data-style-animation="leaving ? '0.2s cubic-in fade-out' : (0.22 + 0.045 * i) + 's cubic-out rise-r' + tab">
+			<div class="brush"></div>
+			<div class="k"><div class="name">{{ s.name }}</div><div class="note">{{ s.note }}</div></div>
+			<span class="v"><span class="arrow" data-event-click="setting(s.index, -1)">‹</span><span class="value" data-style-animation="s.bump">{{ s.value }}</span><span class="arrow" data-event-click="setting(s.index, 1)">›</span></span>
+		</div>
+		<div class="srow tex" data-if="tab == 1 &amp;&amp; tex_note != ''">
+			<div class="k"><div class="name">Converted textures</div><div class="note">{{ tex_action != '' ? 'Not made yet' : tex_switch == 'Turn on' ? 'Off, kept on disk' : tex_remove ? 'In use' : 'Not available' }}</div></div>
+			<span class="v">
+				<div class="btn sec side" data-if="tex_switch != ''" data-event-click="switch_textures()"><div class="bbrush"></div><span>{{ tex_switch }}</span></div>
+				<div class="btn sec side" data-if="tex_action != ''" data-event-click="convert_textures()"><div class="bbrush"></div><span>{{ tex_action }}</span></div>
+				<div class="btn sec side" data-if="tex_remove" data-event-click="remove_textures()"><div class="bbrush"></div><span>Remove</span></div>
+			</span>
+		</div>
+		<div class="srow tex" data-if="tab == 2 &amp;&amp; vendor_row">
+			<div class="k"><div class="name">Upscaler files</div><div class="note">{{ vendor_note }}</div></div>
+			<span class="v">
+				<div class="btn sec side" data-if="get_dlss" data-event-click="get_dlss()"><div class="bbrush"></div><span>Get DLSS</span></div>
+				<div class="btn sec side" data-if="get_fsr4" data-event-click="get_fsr4()"><div class="bbrush"></div><span>Get FSR 4</span></div>
+				<div class="btn sec side" data-if="get_xess" data-event-click="get_xess()"><div class="bbrush"></div><span>Get XeSS</span></div>
+			</span>
+		</div>
+		<div class="srow tex" data-if="tab == 4">
+			<div class="k"><div class="name">Desktop shortcut</div><div class="note">{{ shortcut_note }}</div></div>
+			<span class="v"><div class="btn sec side" data-event-click="create_shortcut()"><div class="bbrush"></div><span>Create</span></div></span>
+		</div>
+		</div>
+	</div>
+	<div class="folio">Changes save automatically to config/graphics.ini and config/controllers.ini</div>
+	<div class="hints">
+		<div class="hint" key="change"><img class="gl" data-attr-src="glyph_change + '&amp;c=46586e'"/><span>Change</span></div>
+		<div class="hint" key="back"><img class="gl" data-attr-src="glyph_back + '&amp;c=46586e'"/><span>Back</span></div>
+	</div>
+</div>
+
+</body>
+</rml>

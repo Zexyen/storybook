@@ -1,6 +1,6 @@
 /* Unit tests for Bayonetta Origins (Storybook) dynamic button prompts (games/storybook/runtime/prompts.c).
  * Build & run:
- *   cc -O2 -Wall -Wextra -Iruntime -I. tests/prompts_test.c -lm -o /tmp/prompts_test && /tmp/prompts_test */
+ *   cc -O2 -Wall -Wextra -Igames/storybook/runtime -Iaffogato/runtime -I. tests/prompts_test.c -lm -o /tmp/prompts_test && /tmp/prompts_test */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
