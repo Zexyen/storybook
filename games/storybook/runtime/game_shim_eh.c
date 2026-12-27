@@ -205,14 +205,16 @@ static float sb_rdf32(uint64_t addr) {
  * Em0300_OnCannon jump at 25 m/s: +0.80 m/frame at 30 fps vs +0.41 m/frame at 60 fps) fall below
  * 0.49 m and get snapped back to the floor forever.
  * Scale the per-frame allowance by dt / 2.0 (exact match at stock 30 fps) and the downward vel.y
- * term by dt (matching pos += vel * dt in f_7100581680) so flat-ground footing, slope sticking,
- * and upward escape speed remain consistent from 30 to 960 fps. */
+ * term by dt (matching pos += vel * dt in f_7100581680), but only while the character's gravity
+ * scale ([x19, #0x34]) is 0, as such lifts set it. With gravity on, the allowance is how high a
+ * ledge a runner steps down without falling, which does not depend on the frame rate: scaled, Jeanne
+ * drops off 0.3 m tree roots and her run breaks into fall and landing motions (#51). */
 void h_ground_snap(Ctx *c) {
     memcpy(&c->v[18], (const void *)(uintptr_t)(c->x[19] + 576ULL), 16);
     if (stock30_on()) return;
     uint32_t grounded = (uint32_t)c->x[8];
     float vy = c->v[1].f[0];
-    if (!grounded || !(vy <= 0.0f)) return;
+    if (!grounded || !(vy <= 0.0f) || sb_rdf32(c->x[19] + 0x34ULL) != 0.0f) return;
     uint64_t beh = c->x[20];
     uint64_t tnp = beh ? rd64(beh + 2016ULL) : 0;
     uint64_t tn = rd64(tnp ? tnp : 0x7101db5880ULL);
