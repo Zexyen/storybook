@@ -197,6 +197,14 @@ static float sb_rdf32(uint64_t addr) {
     return f;
 }
 
+/* The step of this tick for an object, in 60 Hz frames (2.0 at stock 30 fps): its own time node, or the global one */
+static float obj_step(uint64_t obj) {
+    uint64_t tnp = obj ? rd64(obj + 2016ULL) : 0;
+    uint64_t tn = rd64(tnp ? tnp : 0x7101db5880ULL);
+    if (tn) return sb_rdf32(tn + 44ULL);
+    return rd64(0x71050c0810ULL) ? sb_rdf32(0x7101db5834ULL) : 1.0f;
+}
+
 /* Patched at 0x7100581c68 (replacing: ldr q18, [x19, #576]) inside the character ground-snap check
  * (f_7100581a04). When grounded with vel.y <= 0, the game snaps pos.y back to the floor if
  * pos.y < ground.y + s6 + 1e-7, where s6 = (vel.y < 0 ? vel.y : 0) + 0.49f. That 0.49 m/frame
@@ -215,20 +223,23 @@ void h_ground_snap(Ctx *c) {
     uint32_t grounded = (uint32_t)c->x[8];
     float vy = c->v[1].f[0];
     if (!grounded || !(vy <= 0.0f) || sb_rdf32(c->x[19] + 0x34ULL) != 0.0f) return;
-    uint64_t beh = c->x[20];
-    uint64_t tnp = beh ? rd64(beh + 2016ULL) : 0;
-    uint64_t tn = rd64(tnp ? tnp : 0x7101db5880ULL);
-    float dt;
-    if (tn) {
-        dt = sb_rdf32(tn + 44ULL);
-    } else {
-        dt = rd64(0x71050c0810ULL) ? sb_rdf32(0x7101db5834ULL) : 1.0f;
-    }
+    float dt = obj_step(c->x[20]);
     if (!(dt > 0.0f) || dt >= 2.0f) return;
     float s6 = 0.49f * (dt * 0.5f);
     if (vy < 0.0f) s6 += vy * dt;
     memset(&c->v[6], 0, 16);
     c->v[6].f[0] = s6;
+}
+
+/* Patched at 0x7100891e4c (replacing: fmov s2, w9 = 0.05f) in the NPC run state's update (f_7100891ba8). An NPC that
+ * moved less than 0.05 m since the last tick, for 0.2 s, counts as stuck and is put 0.5 m along the normal of what it
+ * touches. The 0.05 m is per 30 fps step (1.5 m/s): Jeanne runs at 5 m/s, 0.083 m a step at 60 fps but 0.042 m at
+ * 120, so there she was thrown back 0.5 m every 0.2 s of her run (#51). Scale it by the step. */
+void h_npc_stuck(Ctx *c) {
+    float d = 0.05f;
+    if (!stock30_on()) d *= obj_step(c->x[20]) * 0.5f;
+    memset(&c->v[2], 0, 16);
+    c->v[2].f[0] = d;
 }
 
 /* Patched at 0x71007d588c (replacing: mov w8, #0x34000000) in BehaviorWaterArea's update (f_71007d56a0), just before
