@@ -108,6 +108,7 @@ pub const HOST_OVERRIDES: &[(i64, &str)] = &[
     (0x7101583f8c, "ground_snap"),     // synthetic BL hook at 0x7100581c68: dt-scale 0.49m ground-snap allowance
     (0x7101583f90, "ev_quantum"),      // synthetic BL hooks in event timeline: 1-tick frame quantum when g_one_pass is active
     (0x7101583f94, "water_level"),     // synthetic BL hook at 0x71007d588c: finish a water level move that braked just off its target
+    (0x7101583f98, "npc_stuck"),       // synthetic BL hook at 0x7100891e4c: dt-scale the 0.05m "NPC is stuck" distance
 ];
 
 /// `agbuild textures`: the pieces of the RomFS to look for BNTX textures in: file, offset, size. The stand-in takes every
@@ -157,6 +158,7 @@ pub fn patches(im: &mut Image) -> Result<(), String> {
     patch_word(im, 0x7101422080, 0x52aa000b, encode_bl(0x7101422080, 0x7101583f90)?)?;
     patch_word(im, 0x710142212c, 0x52aa000a, encode_bl(0x710142212c, 0x7101583f90)?)?;
     patch_word(im, 0x71007d588c, 0x52a68008, encode_bl(0x71007d588c, 0x7101583f94)?)?;
+    patch_word(im, 0x7100891e4c, 0x1e270122, encode_bl(0x7100891e4c, 0x7101583f98)?)?;
     im.fps_counters = counters();
     Ok(())
 }
